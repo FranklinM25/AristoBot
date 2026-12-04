@@ -19,6 +19,7 @@ import {
   readLibrary,
   writeLibrary,
 } from './libraryStore';
+import { normalizeTagList } from './validators';
 
 function getLocalFileName(track: Track): string | null {
   if (track.source.kind !== 'local') return null;
@@ -110,7 +111,8 @@ export async function scanTracksDirectory(
       const createdTrack = await createLocalTrack({
         id: trackId,
         title: baseTitle || canonicalFileName,
-        artist: 'Unknown',
+        artists: ['Unknown'],
+        genres: [],
         durationSec: null,
         fileName: canonicalFileName,
         markPendingMetadata: true,
@@ -186,6 +188,13 @@ export async function updateTrackMetadata(
     );
   }
 
+  const existingArtists = library.tracks
+    .filter((item) => item.id !== trackId)
+    .flatMap((item) => item.artists);
+  const existingGenres = library.tracks
+    .filter((item) => item.id !== trackId)
+    .flatMap((item) => item.genres);
+
   if (updates.title !== undefined) {
     const trimmedTitle = updates.title.trim();
     if (!trimmedTitle) {
@@ -194,12 +203,22 @@ export async function updateTrackMetadata(
     track.title = trimmedTitle;
   }
 
-  if (updates.artist !== undefined) {
-    const trimmedArtist = updates.artist.trim();
-    if (!trimmedArtist) {
-      throw new LibraryError('INVALID_INPUT', 'Artist cannot be empty.');
-    }
-    track.artist = trimmedArtist;
+  if (updates.artists !== undefined) {
+    track.artists = normalizeTagList(updates.artists, 'artists', {
+      minItems: 1,
+      maxItems: 10,
+      maxItemLength: 80,
+      existingValues: existingArtists,
+    });
+  }
+
+  if (updates.genres !== undefined) {
+    track.genres = normalizeTagList(updates.genres, 'genres', {
+      minItems: 0,
+      maxItems: 8,
+      maxItemLength: 50,
+      existingValues: existingGenres,
+    });
   }
 
   if (updates.durationSec !== undefined) {

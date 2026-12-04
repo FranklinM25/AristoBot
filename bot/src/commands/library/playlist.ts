@@ -15,7 +15,11 @@ import {
   getUserPlaylists,
   removeTrackFromUserPlaylist,
 } from '../../lib/playlistService';
-import { findTrackByIdOrQuery, searchTracks } from '../../lib/trackSearch';
+import {
+  findTrackByIdOrQuery,
+  formatTrackArtists,
+  searchTracks,
+} from '../../lib/trackSearch';
 import { BaseCommand } from '../../types';
 
 function formatDuration(seconds: number | null): string {
@@ -160,14 +164,18 @@ const playlistCommand: BaseCommand = {
             ? tracks.filter(
                 (t) =>
                   t.title.toLowerCase().includes(query) ||
-                  t.artist.toLowerCase().includes(query) ||
+                  t.artists.some((a) => a.toLowerCase().includes(query)) ||
+                  t.genres.some((g) => g.toLowerCase().includes(query)) ||
                   t.id.toLowerCase().includes(query),
               )
             : tracks;
 
           await interaction.respond(
             filtered.slice(0, 25).map((t) => ({
-              name: `${t.title} — ${t.artist} (${t.id})`.slice(0, 100),
+              name: `${t.title} — ${formatTrackArtists(t)} (${t.id})`.slice(
+                0,
+                100,
+              ),
               value: t.id,
             })),
           );
@@ -183,7 +191,7 @@ const playlistCommand: BaseCommand = {
 
       await interaction.respond(
         pool.slice(0, 25).map((t) => ({
-          name: `${t.title} — ${t.artist} (${t.id})`.slice(0, 100),
+          name: `${t.title} — ${formatTrackArtists(t)} (${t.id})`.slice(0, 100),
           value: t.id,
         })),
       );
@@ -233,7 +241,7 @@ const playlistCommand: BaseCommand = {
         );
 
         await interaction.reply({
-          content: `🎵 Added **${track.title} — ${track.artist}** to playlist **${updated.name}** (${updated.trackIds.length} total tracks).`,
+          content: `🎵 Added **${track.title} — ${formatTrackArtists(track)}** to playlist **${updated.name}** (${updated.trackIds.length} total tracks).`,
           flags: MessageFlags.Ephemeral,
         });
         return;
@@ -315,7 +323,7 @@ const playlistCommand: BaseCommand = {
           const lines = tracks
             .map(
               (t, idx) =>
-                `**${idx + 1}.** ${t.title} — *${t.artist}* \`[${formatDuration(t.durationSec)}]\``,
+                `**${idx + 1}.** ${t.title} — *${formatTrackArtists(t)}* \`[${formatDuration(t.durationSec)}]\``,
             )
             .join('\n')
             .slice(0, 4000);

@@ -16,7 +16,8 @@ export interface AudioProvider {
 export interface CreateLocalTrackInput {
   id?: string;
   title: string;
-  artist: string;
+  artists: string[];
+  genres?: string[];
   durationSec?: number | null;
   fileName: string;
   markPendingMetadata?: boolean;

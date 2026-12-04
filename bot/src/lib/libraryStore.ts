@@ -1,4 +1,3 @@
-// src/lib/libraryStore.ts
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -7,6 +6,7 @@ import { CreateLocalTrackInput, LibraryData, Playlist, Track } from '../types';
 import { LibraryError } from './libraryErrors';
 import {
   normalizePlaylistName,
+  normalizeTagList,
   normalizeText,
   validateDurationSec,
 } from './validators';
@@ -26,6 +26,28 @@ function createEmptyLibrary(): LibraryData {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeTrackRecord(raw: unknown): Track {
+  const record = isPlainObject(raw) ? raw : {};
+  const legacyArtist =
+    typeof record.artist === 'string' && record.artist.trim()
+      ? [record.artist.trim()]
+      : ['Unknown'];
+
+  const artists = Array.isArray(record.artists)
+    ? record.artists.map(String).filter((s) => s.trim().length > 0)
+    : legacyArtist;
+
+  const genres = Array.isArray(record.genres)
+    ? record.genres.map(String).filter((s) => s.trim().length > 0)
+    : [];
+
+  return {
+    ...(record as unknown as Track),
+    artists: artists.length > 0 ? artists : ['Unknown'],
+    genres,
+  };
 }
 
 function parseLibraryJson(rawContent: string): LibraryData {
@@ -57,7 +79,7 @@ function parseLibraryJson(rawContent: string): LibraryData {
 
   return {
     version: 1,
-    tracks: parsed.tracks as Track[],
+    tracks: parsed.tracks.map(normalizeTrackRecord),
     playlists: parsed.playlists as Playlist[],
   };
 }
@@ -128,12 +150,28 @@ export async function createLocalTrack(
   }
 
   const title = normalizeText(input.title, 'title', 120);
-  const artist = normalizeText(input.artist, 'artist', 120);
   const durationSec = validateDurationSec(input.durationSec ?? null);
   const id = input.id?.trim() || `trk_${crypto.randomUUID().slice(0, 8)}`;
   const now = new Date().toISOString();
 
   const library = await readLibrary();
+
+  const existingArtists = library.tracks.flatMap((t) => t.artists);
+  const existingGenres = library.tracks.flatMap((t) => t.genres);
+
+  const artists = normalizeTagList(input.artists, 'artists', {
+    minItems: 1,
+    maxItems: 10,
+    maxItemLength: 80,
+    existingValues: existingArtists,
+  });
+
+  const genres = normalizeTagList(input.genres ?? [], 'genres', {
+    minItems: 0,
+    maxItems: 8,
+    maxItemLength: 50,
+    existingValues: existingGenres,
+  });
 
   if (library.tracks.some((track) => track.id === id)) {
     throw new LibraryError(
@@ -145,7 +183,8 @@ export async function createLocalTrack(
   const track: Track = {
     id,
     title,
-    artist,
+    artists,
+    genres,
     durationSec,
     status: input.markPendingMetadata ? 'pending_metadata' : 'ready',
     source: {

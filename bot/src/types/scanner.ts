@@ -29,7 +29,8 @@ export interface ScanTracksReport {
 
 export interface TrackMetadataUpdates {
   title?: string;
-  artist?: string;
+  artists?: string[];
+  genres?: string[];
   durationSec?: number | null;
   markReady?: boolean;
 }

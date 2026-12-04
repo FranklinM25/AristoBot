@@ -7,6 +7,7 @@ import {
 
 import { handleLibraryCommandError } from '../../lib/discordErrorHandler';
 import { playerManager } from '../../lib/playerManager';
+import { formatTrackArtists } from '../../lib/trackSearch';
 import { BaseCommand } from '../../types';
 
 const skipCommand: BaseCommand = {
@@ -42,7 +43,7 @@ const skipCommand: BaseCommand = {
     try {
       const skipped = playerManager.skip(interaction.guildId, memberChannelId);
       await interaction.reply(
-        `⏭️ Skipped **${skipped.track.title}** — *${skipped.track.artist}*.`,
+        `⏭️ Skipped **${skipped.track.title}** — *${formatTrackArtists(skipped.track)}*.`,
       );
     } catch (error) {
       const handled = await handleLibraryCommandError(interaction, error);

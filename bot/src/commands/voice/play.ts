@@ -8,7 +8,11 @@ import {
 
 import { handleLibraryCommandError } from '../../lib/discordErrorHandler';
 import { playerManager } from '../../lib/playerManager';
-import { findTrackByIdOrQuery, searchTracks } from '../../lib/trackSearch';
+import {
+  findTrackByIdOrQuery,
+  formatTrackArtists,
+  searchTracks,
+} from '../../lib/trackSearch';
 import { BaseCommand } from '../../types';
 
 const playCommand: BaseCommand = {
@@ -30,7 +34,10 @@ const playCommand: BaseCommand = {
 
     await interaction.respond(
       readyOnly.slice(0, 25).map((track) => ({
-        name: `${track.title} — ${track.artist} (${track.id})`.slice(0, 100),
+        name: `${track.title} — ${formatTrackArtists(track)} (${track.id})`.slice(
+          0,
+          100,
+        ),
         value: track.id,
       })),
     );
@@ -85,13 +92,15 @@ const playCommand: BaseCommand = {
         requestedById: interaction.user.id,
       });
 
+      const artistsLabel = formatTrackArtists(track);
+
       if (result.startedImmediately) {
         await interaction.editReply(
-          `▶️ Playing **${track.title}** — *${track.artist}* in **${voiceChannel.name}**.`,
+          `▶️ Playing **${track.title}** — *${artistsLabel}* in **${voiceChannel.name}**.`,
         );
       } else {
         await interaction.editReply(
-          `➕ Added to queue: **${track.title}** — *${track.artist}*.`,
+          `➕ Added to queue: **${track.title}** — *${artistsLabel}*.`,
         );
       }
     } catch (error) {

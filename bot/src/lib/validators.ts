@@ -1,4 +1,3 @@
-// src/lib/validators.ts
 import { LibraryError } from './libraryErrors';
 
 export function normalizeText(
@@ -20,6 +19,76 @@ export function normalizeText(
     );
   }
   return trimmed;
+}
+
+/**
+ * Parses a comma-separated string or array of tags (such as artists or genres),
+ * deduplicates case-insensitively, and preserves existing casing when matched.
+ */
+export function normalizeTagList(
+  rawInput: string | string[],
+  fieldName: string,
+  options: {
+    minItems?: number;
+    maxItems?: number;
+    maxItemLength?: number;
+    existingValues?: string[];
+  } = {},
+): string[] {
+  const minItems = options.minItems ?? 0;
+  const maxItems = options.maxItems ?? 10;
+  const maxItemLength = options.maxItemLength ?? 80;
+  const existingValues = options.existingValues ?? [];
+
+  const canonicalByLower = new Map<string, string>();
+  for (const existing of existingValues) {
+    const cleaned = existing.trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (!canonicalByLower.has(key)) {
+      canonicalByLower.set(key, cleaned);
+    }
+  }
+
+  const rawParts = Array.isArray(rawInput) ? rawInput : rawInput.split(',');
+  const result: string[] = [];
+  const seenLower = new Set<string>();
+
+  for (const part of rawParts) {
+    const trimmed = part.trim().replace(/\s+/g, ' ');
+    if (!trimmed) continue;
+
+    if (trimmed.length > maxItemLength) {
+      throw new LibraryError(
+        'INVALID_INPUT',
+        `Each entry in "${fieldName}" cannot exceed ${maxItemLength} characters.`,
+      );
+    }
+
+    const canonical = canonicalByLower.get(trimmed.toLowerCase()) ?? trimmed;
+    const lowerKey = canonical.toLowerCase();
+
+    if (!seenLower.has(lowerKey)) {
+      seenLower.add(lowerKey);
+      result.push(canonical);
+    }
+  }
+
+  if (result.length < minItems) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      `Field "${fieldName}" requires at least ${minItems} valid item(s).`,
+    );
+  }
+
+  if (result.length > maxItems) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      `Field "${fieldName}" cannot have more than ${maxItems} item(s).`,
+    );
+  }
+
+  return result;
 }
 
 export function normalizePlaylistName(rawName: string): string {

@@ -1,4 +1,5 @@
 import {
+  AutocompleteInteraction,
   ChatInputCommandInteraction,
   EmbedBuilder,
   MessageFlags,
@@ -7,6 +8,11 @@ import {
 
 import { handleLibraryCommandError } from '../../lib/discordErrorHandler';
 import { readLibrary } from '../../lib/libraryStore';
+import {
+  formatTrackArtists,
+  getUniqueArtists,
+  getUniqueGenres,
+} from '../../lib/trackSearch';
 import { BaseCommand, Track, TrackStatus } from '../../types';
 
 const PAGE_SIZE = 10;
@@ -21,7 +27,10 @@ function formatDuration(seconds: number | null): string {
 function formatTrackLine(track: Track, index: number): string {
   const statusBadge = track.status === 'ready' ? '✅' : '⏳';
   const duration = formatDuration(track.durationSec);
-  return `${index + 1}. ${statusBadge} **${track.title}** — *${track.artist}* \`[${duration}]\` (\`${track.id}\`)`;
+  const artistsLabel = formatTrackArtists(track);
+  const genresLabel =
+    track.genres.length > 0 ? ` • *${track.genres.join(', ')}*` : '';
+  return `${index + 1}. ${statusBadge} **${track.title}** — *${artistsLabel}*${genresLabel} \`[${duration}]\` (\`${track.id}\`)`;
 }
 
 const tracksCommand: BaseCommand = {
@@ -39,6 +48,20 @@ const tracksCommand: BaseCommand = {
         )
         .setRequired(false),
     )
+    .addStringOption((option) =>
+      option
+        .setName('autor')
+        .setDescription('Filter by artist (optional)')
+        .setAutocomplete(true)
+        .setRequired(false),
+    )
+    .addStringOption((option) =>
+      option
+        .setName('genero')
+        .setDescription('Filter by genre (optional)')
+        .setAutocomplete(true)
+        .setRequired(false),
+    )
     .addIntegerOption((option) =>
       option
         .setName('pagina')
@@ -47,28 +70,67 @@ const tracksCommand: BaseCommand = {
         .setRequired(false),
     ),
 
+  async autocomplete(interaction: AutocompleteInteraction): Promise<void> {
+    const focused = interaction.options.getFocused(true);
+
+    if (focused.name === 'autor') {
+      const artists = await getUniqueArtists(String(focused.value));
+      await interaction.respond(
+        artists.slice(0, 25).map((artist) => ({
+          name: artist.slice(0, 100),
+          value: artist.slice(0, 100),
+        })),
+      );
+      return;
+    }
+
+    if (focused.name === 'genero') {
+      const genres = await getUniqueGenres(String(focused.value));
+      await interaction.respond(
+        genres.slice(0, 25).map((genre) => ({
+          name: genre.slice(0, 100),
+          value: genre.slice(0, 100),
+        })),
+      );
+    }
+  },
+
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     const filterStatus = (interaction.options.getString('estado') ?? 'all') as
       | 'all'
       | TrackStatus;
+    const artistFilter =
+      interaction.options.getString('autor')?.trim().toLowerCase() ?? '';
+    const genreFilter =
+      interaction.options.getString('genero')?.trim().toLowerCase() ?? '';
     const requestedPage = interaction.options.getInteger('pagina') ?? 1;
 
     try {
       const library = await readLibrary();
 
-      const filtered =
-        filterStatus === 'all'
-          ? library.tracks
-          : library.tracks.filter((track) => track.status === filterStatus);
+      const filtered = library.tracks.filter((track) => {
+        if (filterStatus !== 'all' && track.status !== filterStatus) {
+          return false;
+        }
+        if (
+          artistFilter &&
+          !track.artists.some((a) => a.toLowerCase().includes(artistFilter))
+        ) {
+          return false;
+        }
+        if (
+          genreFilter &&
+          !track.genres.some((g) => g.toLowerCase().includes(genreFilter))
+        ) {
+          return false;
+        }
+        return true;
+      });
 
       if (filtered.length === 0) {
-        const emptyMessage =
-          filterStatus === 'all'
-            ? '📭 The catalog is empty. Use `/track-upload` or `/scan-tracks` to add tracks.'
-            : `📭 No tracks found with status \`${filterStatus}\`.`;
-
         await interaction.reply({
-          content: emptyMessage,
+          content:
+            '📭 No matching tracks found for the selected filters. Use `/track-upload` or `/scan-tracks` to add tracks.',
           flags: MessageFlags.Ephemeral,
         });
         return;
@@ -95,7 +157,7 @@ const tracksCommand: BaseCommand = {
             .join('\n'),
         )
         .setFooter({
-          text: `Page ${currentPage}/${totalPages} • Total: ${library.tracks.length} (${readyCount} ready, ${pendingCount} pending)`,
+          text: `Page ${currentPage}/${totalPages} • Showing ${filtered.length} of ${library.tracks.length} (${readyCount} ready, ${pendingCount} pending)`,
         });
 
       await interaction.reply({

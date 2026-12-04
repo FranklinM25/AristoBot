@@ -3,14 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import {
-  ActionRowBuilder,
+  AutocompleteInteraction,
   ChatInputCommandInteraction,
   MessageFlags,
-  ModalBuilder,
   PermissionFlagsBits,
   SlashCommandBuilder,
-  TextInputBuilder,
-  TextInputStyle,
 } from 'discord.js';
 
 import { handleLibraryCommandError } from '../../lib/discordErrorHandler';
@@ -20,6 +17,13 @@ import {
   ensureMediaDirectories,
   pathsConfig,
 } from '../../lib/libraryStore';
+import {
+  buildCommaAutocompleteChoices,
+  formatTrackArtists,
+  getUniqueArtists,
+  getUniqueGenres,
+} from '../../lib/trackSearch';
+import { normalizeTagList, validateDurationSec } from '../../lib/validators';
 import { BaseCommand } from '../../types';
 
 const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -36,7 +40,57 @@ const trackUploadCommand: BaseCommand = {
         .setName('archivo')
         .setDescription('Audio file in .mp3 format')
         .setRequired(true),
+    )
+    .addStringOption((option) =>
+      option
+        .setName('autores')
+        .setDescription('Artist(s), comma-separated (e.g., Artist A, Artist B)')
+        .setAutocomplete(true)
+        .setRequired(true),
+    )
+    .addStringOption((option) =>
+      option
+        .setName('generos')
+        .setDescription(
+          'Genre(s), comma-separated (optional, e.g., Rock, Indie)',
+        )
+        .setAutocomplete(true)
+        .setRequired(false),
+    )
+    .addStringOption((option) =>
+      option
+        .setName('titulo')
+        .setDescription('Track title (defaults to file name if omitted)')
+        .setMaxLength(120)
+        .setRequired(false),
+    )
+    .addIntegerOption((option) =>
+      option
+        .setName('duracion')
+        .setDescription('Duration in seconds (optional)')
+        .setMinValue(1)
+        .setMaxValue(86_400)
+        .setRequired(false),
     ),
+
+  async autocomplete(interaction: AutocompleteInteraction): Promise<void> {
+    const focused = interaction.options.getFocused(true);
+
+    if (focused.name === 'autores') {
+      const artists = await getUniqueArtists();
+      await interaction.respond(
+        buildCommaAutocompleteChoices(String(focused.value), artists, 25),
+      );
+      return;
+    }
+
+    if (focused.name === 'generos') {
+      const genres = await getUniqueGenres();
+      await interaction.respond(
+        buildCommaAutocompleteChoices(String(focused.value), genres, 25),
+      );
+    }
+  },
 
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     if (
@@ -67,85 +121,33 @@ const trackUploadCommand: BaseCommand = {
       return;
     }
 
-    const modalId = `track_upload_modal_${interaction.id}`;
+    const rawArtists = interaction.options.getString('autores', true);
+    const rawGenres = interaction.options.getString('generos') ?? '';
+    const customTitle = interaction.options.getString('titulo');
+    const rawDuration = interaction.options.getInteger('duracion');
+
     const defaultTitle = path
       .basename(attachment.name, path.extname(attachment.name))
-      .slice(0, 100);
+      .slice(0, 120);
+    const title = (customTitle ?? defaultTitle).trim() || defaultTitle;
 
-    const modal = new ModalBuilder()
-      .setCustomId(modalId)
-      .setTitle('Register new track');
-
-    const titleInput = new TextInputBuilder()
-      .setCustomId('track_title')
-      .setLabel('Track title')
-      .setStyle(TextInputStyle.Short)
-      .setValue(defaultTitle)
-      .setMaxLength(120)
-      .setRequired(true);
-
-    const artistInput = new TextInputBuilder()
-      .setCustomId('track_artist')
-      .setLabel('Author or artist')
-      .setStyle(TextInputStyle.Short)
-      .setPlaceholder('e.g., Linkin Park')
-      .setMaxLength(120)
-      .setRequired(true);
-
-    const durationInput = new TextInputBuilder()
-      .setCustomId('track_duration')
-      .setLabel('Duration in seconds (optional)')
-      .setStyle(TextInputStyle.Short)
-      .setPlaceholder('e.g., 215')
-      .setMaxLength(6)
-      .setRequired(false);
-
-    modal.addComponents(
-      new ActionRowBuilder<TextInputBuilder>().addComponents(titleInput),
-      new ActionRowBuilder<TextInputBuilder>().addComponents(artistInput),
-      new ActionRowBuilder<TextInputBuilder>().addComponents(durationInput),
-    );
-
-    await interaction.showModal(modal);
-
-    let modalSubmission;
-    try {
-      modalSubmission = await interaction.awaitModalSubmit({
-        filter: (i) =>
-          i.customId === modalId && i.user.id === interaction.user.id,
-        time: 5 * 60 * 1000, // 5 minutes to submit
-      });
-    } catch {
-      // Modal dismissed or timed out
-      return;
-    }
-
-    await modalSubmission.deferReply({ flags: MessageFlags.Ephemeral });
-
-    const title = modalSubmission.fields.getTextInputValue('track_title');
-    const artist = modalSubmission.fields.getTextInputValue('track_artist');
-    const rawDuration = modalSubmission.fields
-      .getTextInputValue('track_duration')
-      .trim();
-
-    let durationSec: number | null = null;
-    if (rawDuration) {
-      const parsed = Number(rawDuration);
-      if (!Number.isInteger(parsed) || parsed <= 0) {
-        await modalSubmission.editReply({
-          content:
-            '⚠️ Duration must be a positive integer number of seconds (e.g., `180`).',
-        });
-        return;
-      }
-      durationSec = parsed;
-    }
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     const trackId = `trk_${crypto.randomUUID().slice(0, 8)}`;
     const fileName = `${trackId}.mp3`;
     const destinationPath = path.join(pathsConfig.tracksDir, fileName);
 
     try {
+      const durationSec = validateDurationSec(rawDuration ?? null);
+      const artists = normalizeTagList(rawArtists, 'autores', {
+        minItems: 1,
+        maxItems: 10,
+      });
+      const genres = normalizeTagList(rawGenres, 'generos', {
+        minItems: 0,
+        maxItems: 8,
+      });
+
       await ensureMediaDirectories();
 
       const response = await fetch(attachment.url);
@@ -162,29 +164,33 @@ const trackUploadCommand: BaseCommand = {
       const savedTrack = await createLocalTrack({
         id: trackId,
         title,
-        artist,
+        artists,
+        genres,
         durationSec,
         fileName,
         markPendingMetadata: false,
       });
 
-      await modalSubmission.editReply({
+      const genreText =
+        savedTrack.genres.length > 0 ? savedTrack.genres.join(', ') : 'None';
+
+      await interaction.editReply({
         content: [
           '✅ **Track registered**',
           `• **ID:** \`${savedTrack.id}\``,
           `• **Title:** ${savedTrack.title}`,
-          `• **Artist:** ${savedTrack.artist}`,
+          `• **Artists:** ${formatTrackArtists(savedTrack)}`,
+          `• **Genres:** ${genreText}`,
           `• **File:** \`${savedTrack.source.kind === 'local' ? savedTrack.source.relativePath : ''}\``,
         ].join('\n'),
       });
     } catch (error) {
-      // Remove downloaded file if catalog registration fails
       await fs.unlink(destinationPath).catch(() => undefined);
 
-      const handled = await handleLibraryCommandError(modalSubmission, error);
+      const handled = await handleLibraryCommandError(interaction, error);
       if (!handled) {
         console.error(error);
-        await modalSubmission.editReply({
+        await interaction.editReply({
           content: '❌ An unexpected error occurred while saving the track.',
         });
       }

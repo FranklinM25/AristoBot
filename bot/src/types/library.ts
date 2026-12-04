@@ -18,7 +18,8 @@ export type TrackSource = LocalTrackSource | DriveTrackSource;
 export interface Track {
   id: string;
   title: string;
-  artist: string;
+  artists: string[];
+  genres: string[];
   durationSec: number | null;
   status: TrackStatus;
   source: TrackSource;
