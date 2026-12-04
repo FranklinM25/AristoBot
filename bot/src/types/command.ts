@@ -1,4 +1,5 @@
 import {
+  AutocompleteInteraction,
   ChatInputCommandInteraction,
   SlashCommandBuilder,
   SlashCommandOptionsOnlyBuilder,
@@ -18,4 +19,6 @@ export interface BaseCommand {
 
   /** The asynchrnous handler function executed when the command is triggered. */
   execute(interaction: ChatInputCommandInteraction): Promise<void>;
+
+  autocomplete?(interaction: AutocompleteInteraction): Promise<void>;
 }

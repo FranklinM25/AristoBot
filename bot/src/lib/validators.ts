@@ -1,0 +1,58 @@
+// src/lib/validators.ts
+import { LibraryError } from './libraryErrors';
+
+export function normalizeText(
+  value: string,
+  fieldName: string,
+  maxLength = 120,
+): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      `Field "${fieldName}" cannot be empty.`,
+    );
+  }
+  if (trimmed.length > maxLength) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      `Field "${fieldName}" exceeds the maximum length of ${maxLength} characters.`,
+    );
+  }
+  return trimmed;
+}
+
+export function normalizePlaylistName(rawName: string): string {
+  const cleaned = rawName.trim().toLowerCase().replace(/\s+/g, '-');
+  if (!cleaned) {
+    throw new LibraryError('INVALID_INPUT', 'Playlist name cannot be empty.');
+  }
+  if (cleaned.length > 50) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      'Playlist name cannot exceed 50 characters.',
+    );
+  }
+  if (!/^[a-z0-9_-]+$/.test(cleaned)) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      'Playlist name can only contain letters, numbers, hyphens (-), or underscores (_).',
+    );
+  }
+  return cleaned;
+}
+
+export function validateDurationSec(durationSec: number | null): number | null {
+  if (durationSec === null) return null;
+  if (
+    !Number.isInteger(durationSec) ||
+    durationSec <= 0 ||
+    durationSec > 86_400
+  ) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      'Duration must be an integer number of seconds greater than 0 and up to 86400.',
+    );
+  }
+  return durationSec;
+}

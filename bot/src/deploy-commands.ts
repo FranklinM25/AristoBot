@@ -6,7 +6,7 @@ import {
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BaseCommand } from './types'; // Asegúrate de ajustar la ruta a tus tipos
+import { BaseCommand } from './types/index';
 
 const clientId = process.env.CLIENT_ID;
 const guildId = process.env.GUILD_ID;

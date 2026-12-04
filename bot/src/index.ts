@@ -7,8 +7,15 @@ import { BaseCommand, ExtendedClient } from './types';
 
 const token = process.env.DISCORD_TOKEN;
 
-// Initialize the extended client with Guilds intent to receive server events
-const client = new ExtendedClient({ intents: [GatewayIntentBits.Guilds] });
+if (!token) {
+  console.error('¡Error! Falta DISCORD_TOKEN en las variables de entorno.');
+  process.exit(1);
+}
+
+// Initialize the extended client with Guilds and GuildVoiceStates intents
+const client = new ExtendedClient({
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
+});
 
 /**
  * Runs once when the bot establishes a ready connection with Discord.
@@ -24,7 +31,15 @@ client.once(Events.ClientReady, (readyClient) => {
  */
 async function loadCommands(): Promise<void> {
   const foldersPath = path.join(__dirname, 'commands');
-  const commandFolders = fs.readdirSync(foldersPath);
+  if (!fs.existsSync(foldersPath)) {
+    console.warn(`[WARNING] Commands directory not found at ${foldersPath}.`);
+    return;
+  }
+
+  const entries = fs.readdirSync(foldersPath, { withFileTypes: true });
+  const commandFolders = entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
 
   for (const folder of commandFolders) {
     const commandsPath = path.join(foldersPath, folder);
@@ -50,9 +65,25 @@ async function loadCommands(): Promise<void> {
 }
 
 /**
- * Handles incoming slash command interactions and isolates runtime execution errors.
+ * Handles incoming autocomplete and slash command interactions,
+ * isolating runtime execution errors per interaction.
  */
 client.on(Events.InteractionCreate, async (interaction) => {
+  if (interaction.isAutocomplete()) {
+    const command = client.commands.get(interaction.commandName);
+    if (!command?.autocomplete) return;
+
+    try {
+      await command.autocomplete(interaction);
+    } catch (error) {
+      console.error(
+        `Error in autocomplete for ${interaction.commandName}:`,
+        error,
+      );
+    }
+    return;
+  }
+
   if (!interaction.isChatInputCommand()) return;
 
   const command = client.commands.get(interaction.commandName);
