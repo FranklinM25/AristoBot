@@ -27,14 +27,14 @@ const playlistPlayCommand: BaseCommand = {
     )
     .addUserOption((option) =>
       option
-        .setName('usuario')
+        .setName('user')
         .setDescription('Playlist owner (defaults to you)')
         .setRequired(false),
     ),
 
   async autocomplete(interaction: AutocompleteInteraction): Promise<void> {
     const targetUserId =
-      (interaction.options.get('usuario')?.value as string | undefined) ??
+      (interaction.options.get('user')?.value as string | undefined) ??
       interaction.user.id;
     const playlists = await getUserPlaylists(targetUserId);
     const query = interaction.options.getFocused().trim().toLowerCase();
@@ -74,7 +74,7 @@ const playlistPlayCommand: BaseCommand = {
 
     const playlistName = interaction.options.getString('playlist', true);
     const targetUser =
-      interaction.options.getUser('usuario') ?? interaction.user;
+      interaction.options.getUser('user') ?? interaction.user;
 
     await interaction.deferReply();
 

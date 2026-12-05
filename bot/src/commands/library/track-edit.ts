@@ -28,35 +28,35 @@ const trackEditCommand: BaseCommand = {
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addStringOption((option) =>
       option
-        .setName('cancion')
+        .setName('track')
         .setDescription('Search track by title, artist, genre, or ID')
         .setAutocomplete(true)
         .setRequired(true),
     )
     .addStringOption((option) =>
       option
-        .setName('autores')
+        .setName('artists')
         .setDescription('Artist(s), comma-separated (optional)')
         .setAutocomplete(true)
         .setRequired(false),
     )
     .addStringOption((option) =>
       option
-        .setName('generos')
+        .setName('genres')
         .setDescription('Genre(s), comma-separated (optional)')
         .setAutocomplete(true)
         .setRequired(false),
     )
     .addStringOption((option) =>
       option
-        .setName('titulo')
+        .setName('title')
         .setDescription('New track title (optional)')
         .setMaxLength(120)
         .setRequired(false),
     )
     .addIntegerOption((option) =>
       option
-        .setName('duracion')
+        .setName('duration')
         .setDescription('Duration in seconds (optional)')
         .setMinValue(1)
         .setMaxValue(86_400)
@@ -66,7 +66,7 @@ const trackEditCommand: BaseCommand = {
   async autocomplete(interaction: AutocompleteInteraction): Promise<void> {
     const focused = interaction.options.getFocused(true);
 
-    if (focused.name === 'cancion') {
+    if (focused.name === 'track') {
       const results = await searchTracks(String(focused.value), 25);
       await interaction.respond(
         results.map((track) => {
@@ -86,7 +86,7 @@ const trackEditCommand: BaseCommand = {
       return;
     }
 
-    if (focused.name === 'autores') {
+    if (focused.name === 'artists') {
       const artists = await getUniqueArtists();
       await interaction.respond(
         buildCommaAutocompleteChoices(String(focused.value), artists, 25),
@@ -94,7 +94,7 @@ const trackEditCommand: BaseCommand = {
       return;
     }
 
-    if (focused.name === 'generos') {
+    if (focused.name === 'genres') {
       const genres = await getUniqueGenres();
       await interaction.respond(
         buildCommaAutocompleteChoices(String(focused.value), genres, 25),
@@ -113,7 +113,7 @@ const trackEditCommand: BaseCommand = {
       return;
     }
 
-    const query = interaction.options.getString('cancion', true);
+    const query = interaction.options.getString('track', true);
     const track = await findTrackByIdOrQuery(query);
 
     if (!track) {
@@ -124,10 +124,10 @@ const trackEditCommand: BaseCommand = {
       return;
     }
 
-    const rawTitle = interaction.options.getString('titulo');
-    const rawArtists = interaction.options.getString('autores');
-    const rawGenres = interaction.options.getString('generos');
-    const rawDuration = interaction.options.getInteger('duracion');
+    const rawTitle = interaction.options.getString('title');
+    const rawArtists = interaction.options.getString('artists');
+    const rawGenres = interaction.options.getString('genres');
+    const rawDuration = interaction.options.getInteger('duration');
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
@@ -139,7 +139,7 @@ const trackEditCommand: BaseCommand = {
 
       const artists =
         rawArtists !== null
-          ? normalizeTagList(rawArtists, 'autores', {
+          ? normalizeTagList(rawArtists, 'artists', {
               minItems: 1,
               maxItems: 10,
             })
@@ -147,7 +147,7 @@ const trackEditCommand: BaseCommand = {
 
       const genres =
         rawGenres !== null
-          ? normalizeTagList(rawGenres, 'generos', {
+          ? normalizeTagList(rawGenres, 'genres', {
               minItems: 0,
               maxItems: 8,
             })

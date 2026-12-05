@@ -15,7 +15,7 @@ const token = process.env.DISCORD_TOKEN;
 // Fail fast if required Discord credentials are missing from the enviroment
 if (!clientId || !guildId || !token) {
   console.error(
-    '¡Error! Faltan CLIENT_ID, GUILD_ID o DISCORD_TOKEN en tus variables de entorno.',
+    'Error! Missing CLIENT_ID, GUILD_ID, or DISCORD_TOKEN in your environment variables.',
   );
   process.exit(1);
 }

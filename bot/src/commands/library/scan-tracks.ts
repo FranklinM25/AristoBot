@@ -19,7 +19,7 @@ const scanTracksCommand: BaseCommand = {
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addBooleanOption((option) =>
       option
-        .setName('registrar')
+        .setName('register')
         .setDescription(
           'If true, renames and registers new .mp3 files with pending metadata.',
         )
@@ -37,7 +37,7 @@ const scanTracksCommand: BaseCommand = {
       return;
     }
 
-    const shouldRegister = interaction.options.getBoolean('registrar') ?? false;
+    const shouldRegister = interaction.options.getBoolean('register') ?? false;
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     try {
@@ -88,7 +88,7 @@ const scanTracksCommand: BaseCommand = {
           .slice(0, 1024);
 
         embed.addFields({
-          name: '⚠️ Unregistered files (run with registrar:True)',
+          name: '⚠️ Unregistered files (run with register:True)',
           value: list,
         });
       }

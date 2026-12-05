@@ -37,20 +37,20 @@ const trackUploadCommand: BaseCommand = {
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addAttachmentOption((option) =>
       option
-        .setName('archivo')
+        .setName('file')
         .setDescription('Audio file in .mp3 format')
         .setRequired(true),
     )
     .addStringOption((option) =>
       option
-        .setName('autores')
+        .setName('artists')
         .setDescription('Artist(s), comma-separated (e.g., Artist A, Artist B)')
         .setAutocomplete(true)
         .setRequired(true),
     )
     .addStringOption((option) =>
       option
-        .setName('generos')
+        .setName('genres')
         .setDescription(
           'Genre(s), comma-separated (optional, e.g., Rock, Indie)',
         )
@@ -59,14 +59,14 @@ const trackUploadCommand: BaseCommand = {
     )
     .addStringOption((option) =>
       option
-        .setName('titulo')
+        .setName('title')
         .setDescription('Track title (defaults to file name if omitted)')
         .setMaxLength(120)
         .setRequired(false),
     )
     .addIntegerOption((option) =>
       option
-        .setName('duracion')
+        .setName('duration')
         .setDescription('Duration in seconds (optional)')
         .setMinValue(1)
         .setMaxValue(86_400)
@@ -76,7 +76,7 @@ const trackUploadCommand: BaseCommand = {
   async autocomplete(interaction: AutocompleteInteraction): Promise<void> {
     const focused = interaction.options.getFocused(true);
 
-    if (focused.name === 'autores') {
+    if (focused.name === 'artists') {
       const artists = await getUniqueArtists();
       await interaction.respond(
         buildCommaAutocompleteChoices(String(focused.value), artists, 25),
@@ -84,7 +84,7 @@ const trackUploadCommand: BaseCommand = {
       return;
     }
 
-    if (focused.name === 'generos') {
+    if (focused.name === 'genres') {
       const genres = await getUniqueGenres();
       await interaction.respond(
         buildCommaAutocompleteChoices(String(focused.value), genres, 25),
@@ -103,7 +103,7 @@ const trackUploadCommand: BaseCommand = {
       return;
     }
 
-    const attachment = interaction.options.getAttachment('archivo', true);
+    const attachment = interaction.options.getAttachment('file', true);
 
     if (!attachment.name.toLowerCase().endsWith('.mp3')) {
       await interaction.reply({
@@ -121,10 +121,10 @@ const trackUploadCommand: BaseCommand = {
       return;
     }
 
-    const rawArtists = interaction.options.getString('autores', true);
-    const rawGenres = interaction.options.getString('generos') ?? '';
-    const customTitle = interaction.options.getString('titulo');
-    const rawDuration = interaction.options.getInteger('duracion');
+    const rawArtists = interaction.options.getString('artists', true);
+    const rawGenres = interaction.options.getString('genres') ?? '';
+    const customTitle = interaction.options.getString('title');
+    const rawDuration = interaction.options.getInteger('duration');
 
     const defaultTitle = path
       .basename(attachment.name, path.extname(attachment.name))
@@ -139,11 +139,11 @@ const trackUploadCommand: BaseCommand = {
 
     try {
       const durationSec = validateDurationSec(rawDuration ?? null);
-      const artists = normalizeTagList(rawArtists, 'autores', {
+      const artists = normalizeTagList(rawArtists, 'artists', {
         minItems: 1,
         maxItems: 10,
       });
-      const genres = normalizeTagList(rawGenres, 'generos', {
+      const genres = normalizeTagList(rawGenres, 'genres', {
         minItems: 0,
         maxItems: 8,
       });

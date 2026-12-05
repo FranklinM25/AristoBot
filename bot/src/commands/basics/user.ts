@@ -18,7 +18,7 @@ const user: BaseCommand = {
     if (!interaction.inGuild()) {
       await interaction.reply({
         content: 'This command can only be used inside a server.',
-        ephemeral: true, // Solo lo ve el usuario que ejecutó el comando
+        ephemeral: true, // Only visible to the user who ran the command
       });
       return;
     }

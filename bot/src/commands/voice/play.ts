@@ -21,7 +21,7 @@ const playCommand: BaseCommand = {
     .setDescription('Play a track from the catalog in your voice channel.')
     .addStringOption((option) =>
       option
-        .setName('cancion')
+        .setName('track')
         .setDescription('Search track by title, artist, or ID')
         .setAutocomplete(true)
         .setRequired(true),
@@ -63,7 +63,7 @@ const playCommand: BaseCommand = {
       return;
     }
 
-    const query = interaction.options.getString('cancion', true);
+    const query = interaction.options.getString('track', true);
     const track = await findTrackByIdOrQuery(query);
 
     if (!track) {

@@ -8,7 +8,7 @@ import { BaseCommand, ExtendedClient } from './types';
 const token = process.env.DISCORD_TOKEN;
 
 if (!token) {
-  console.error('¡Error! Falta DISCORD_TOKEN en las variables de entorno.');
+  console.error('Error! DISCORD_TOKEN is missing from the environment variables.');
   process.exit(1);
 }
 

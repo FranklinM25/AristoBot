@@ -37,11 +37,11 @@ const playlistCommand: BaseCommand = {
     )
     .addSubcommand((sub) =>
       sub
-        .setName('crear')
+        .setName('create')
         .setDescription('Create a new personal playlist.')
         .addStringOption((opt) =>
           opt
-            .setName('nombre')
+            .setName('name')
             .setDescription('Playlist name (letters, numbers, - or _)')
             .setMaxLength(50)
             .setRequired(true),
@@ -49,7 +49,7 @@ const playlistCommand: BaseCommand = {
     )
     .addSubcommand((sub) =>
       sub
-        .setName('agregar')
+        .setName('add')
         .setDescription('Add a registered track to one of your playlists.')
         .addStringOption((opt) =>
           opt
@@ -60,7 +60,7 @@ const playlistCommand: BaseCommand = {
         )
         .addStringOption((opt) =>
           opt
-            .setName('cancion')
+            .setName('track')
             .setDescription('Search track by title, artist, or ID')
             .setAutocomplete(true)
             .setRequired(true),
@@ -68,7 +68,7 @@ const playlistCommand: BaseCommand = {
     )
     .addSubcommand((sub) =>
       sub
-        .setName('quitar')
+        .setName('remove')
         .setDescription('Remove a track from one of your playlists.')
         .addStringOption((opt) =>
           opt
@@ -79,7 +79,7 @@ const playlistCommand: BaseCommand = {
         )
         .addStringOption((opt) =>
           opt
-            .setName('cancion')
+            .setName('track')
             .setDescription('Track inside that playlist')
             .setAutocomplete(true)
             .setRequired(true),
@@ -87,7 +87,7 @@ const playlistCommand: BaseCommand = {
     )
     .addSubcommand((sub) =>
       sub
-        .setName('ver')
+        .setName('view')
         .setDescription(
           'Show your playlists or the tracks inside a specific playlist.',
         )
@@ -100,14 +100,14 @@ const playlistCommand: BaseCommand = {
         )
         .addUserOption((opt) =>
           opt
-            .setName('usuario')
+            .setName('user')
             .setDescription('View another server member playlists (optional)')
             .setRequired(false),
         ),
     )
     .addSubcommand((sub) =>
       sub
-        .setName('eliminar')
+        .setName('delete')
         .setDescription('Delete one of your playlists.')
         .addStringOption((opt) =>
           opt
@@ -124,8 +124,8 @@ const playlistCommand: BaseCommand = {
 
     if (focusedOption.name === 'playlist') {
       const targetUserId =
-        subcommand === 'ver'
-          ? ((interaction.options.get('usuario')?.value as
+        subcommand === 'view'
+          ? ((interaction.options.get('user')?.value as
               | string
               | undefined) ?? interaction.user.id)
           : interaction.user.id;
@@ -146,8 +146,8 @@ const playlistCommand: BaseCommand = {
       return;
     }
 
-    if (focusedOption.name === 'cancion') {
-      if (subcommand === 'quitar') {
+    if (focusedOption.name === 'track') {
+      if (subcommand === 'remove') {
         const selectedPlaylistName = interaction.options.getString('playlist');
         if (!selectedPlaylistName) {
           await interaction.respond([]);
@@ -202,20 +202,20 @@ const playlistCommand: BaseCommand = {
     const subcommand = interaction.options.getSubcommand();
 
     try {
-      if (subcommand === 'crear') {
-        const rawName = interaction.options.getString('nombre', true);
+      if (subcommand === 'create') {
+        const rawName = interaction.options.getString('name', true);
         const created = await createUserPlaylist(interaction.user.id, rawName);
 
         await interaction.reply({
-          content: `✅ Playlist **${created.name}** created. Use \`/playlist agregar\` to add tracks.`,
+          content: `✅ Playlist **${created.name}** created. Use \`/playlist add\` to add tracks.`,
           flags: MessageFlags.Ephemeral,
         });
         return;
       }
 
-      if (subcommand === 'agregar') {
+      if (subcommand === 'add') {
         const playlistName = interaction.options.getString('playlist', true);
-        const trackQuery = interaction.options.getString('cancion', true);
+        const trackQuery = interaction.options.getString('track', true);
 
         const track = await findTrackByIdOrQuery(trackQuery);
         if (!track) {
@@ -247,9 +247,9 @@ const playlistCommand: BaseCommand = {
         return;
       }
 
-      if (subcommand === 'quitar') {
+      if (subcommand === 'remove') {
         const playlistName = interaction.options.getString('playlist', true);
-        const trackQuery = interaction.options.getString('cancion', true);
+        const trackQuery = interaction.options.getString('track', true);
 
         const resolved = await findTrackByIdOrQuery(trackQuery);
         const targetTrackId = resolved ? resolved.id : trackQuery.trim();
@@ -268,10 +268,10 @@ const playlistCommand: BaseCommand = {
         return;
       }
 
-      if (subcommand === 'ver') {
+      if (subcommand === 'view') {
         const playlistName = interaction.options.getString('playlist');
         const targetUser =
-          interaction.options.getUser('usuario') ?? interaction.user;
+          interaction.options.getUser('user') ?? interaction.user;
 
         if (!playlistName) {
           const playlists = await getUserPlaylists(targetUser.id);
@@ -279,7 +279,7 @@ const playlistCommand: BaseCommand = {
             await interaction.reply({
               content:
                 targetUser.id === interaction.user.id
-                  ? '📭 You do not have any playlists yet. Use `/playlist crear` to create one.'
+                  ? '📭 You do not have any playlists yet. Use `/playlist create` to create one.'
                   : `📭 **${targetUser.username}** does not have any playlists yet.`,
               flags: MessageFlags.Ephemeral,
             });
@@ -337,7 +337,7 @@ const playlistCommand: BaseCommand = {
         return;
       }
 
-      if (subcommand === 'eliminar') {
+      if (subcommand === 'delete') {
         const playlistName = interaction.options.getString('playlist', true);
         const deleted = await deleteUserPlaylist(
           interaction.user.id,

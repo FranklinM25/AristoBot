@@ -39,7 +39,7 @@ const tracksCommand: BaseCommand = {
     .setDescription('List registered tracks in the local catalog.')
     .addStringOption((option) =>
       option
-        .setName('estado')
+        .setName('status')
         .setDescription('Filter by track status (optional)')
         .addChoices(
           { name: 'All', value: 'all' },
@@ -50,21 +50,21 @@ const tracksCommand: BaseCommand = {
     )
     .addStringOption((option) =>
       option
-        .setName('autor')
+        .setName('artist')
         .setDescription('Filter by artist (optional)')
         .setAutocomplete(true)
         .setRequired(false),
     )
     .addStringOption((option) =>
       option
-        .setName('genero')
+        .setName('genre')
         .setDescription('Filter by genre (optional)')
         .setAutocomplete(true)
         .setRequired(false),
     )
     .addIntegerOption((option) =>
       option
-        .setName('pagina')
+        .setName('page')
         .setDescription('Page number (10 tracks per page)')
         .setMinValue(1)
         .setRequired(false),
@@ -73,7 +73,7 @@ const tracksCommand: BaseCommand = {
   async autocomplete(interaction: AutocompleteInteraction): Promise<void> {
     const focused = interaction.options.getFocused(true);
 
-    if (focused.name === 'autor') {
+    if (focused.name === 'artist') {
       const artists = await getUniqueArtists(String(focused.value));
       await interaction.respond(
         artists.slice(0, 25).map((artist) => ({
@@ -84,7 +84,7 @@ const tracksCommand: BaseCommand = {
       return;
     }
 
-    if (focused.name === 'genero') {
+    if (focused.name === 'genre') {
       const genres = await getUniqueGenres(String(focused.value));
       await interaction.respond(
         genres.slice(0, 25).map((genre) => ({
@@ -96,14 +96,14 @@ const tracksCommand: BaseCommand = {
   },
 
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
-    const filterStatus = (interaction.options.getString('estado') ?? 'all') as
+    const filterStatus = (interaction.options.getString('status') ?? 'all') as
       | 'all'
       | TrackStatus;
     const artistFilter =
-      interaction.options.getString('autor')?.trim().toLowerCase() ?? '';
+      interaction.options.getString('artist')?.trim().toLowerCase() ?? '';
     const genreFilter =
-      interaction.options.getString('genero')?.trim().toLowerCase() ?? '';
-    const requestedPage = interaction.options.getInteger('pagina') ?? 1;
+      interaction.options.getString('genre')?.trim().toLowerCase() ?? '';
+    const requestedPage = interaction.options.getInteger('page') ?? 1;
 
     try {
       const library = await readLibrary();

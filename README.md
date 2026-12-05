@@ -1,22 +1,39 @@
 # AristoBot
 
-A modular, multi-purpose Discord bot built to assist with server utilities and voice channel audio playback.
+A modular Discord bot built with TypeScript, Node.js, and `discord.js` for server utilities, local audio catalog and playlist management, and voice channel playback.
 
 ## Project Status
 
 **Current Version:** `v0.1.0-alpha`
 
-The project is currently in its foundational stage. The core architecture is established, featuring a stable connection to the Discord API and basic slash commands to verify functionality. The first major feature under development is an audio playback system for voice channels.
+The core Discord bot in `/bot` is operational and includes:
+
+- **Utility Slash Commands:** `/ping`, `/server`, and `/user`.
+- **Audio Library & Playlists:** Local `.mp3` track ingestion (`/track-upload`, `/scan-tracks`), metadata editing (`/track-edit`), searchable catalog listing with autocomplete (`/tracks`), and per-user playlists (`/playlist`).
+- **Voice Channel Playback:** Per-guild queue management, track/playlist playback (`/play`, `/playlist-play`), skipping (`/skip`), stopping (`/stop`), and automatic idle disconnect.
+- **Storage & Extensibility:** JSON-backed catalog (`bot/media/library.json`) and an `AudioProvider` interface (`LocalAudioProvider` implemented, with `DriveTrackSource` typed for future Google Drive integration).
 
 ## Repository Structure
 
-This repository is organized as a monorepo to separate the bot's core logic from future client interfaces:
+This repository is organized to separate the core bot application from potential future modules or client interfaces:
 
-- `/bot` - Core Discord bot application built with TypeScript and Node.js.
+```text
+AristoBot/
+├── README.md        # Repository overview (this file)
+└── bot/             # Core Discord bot application (TypeScript / Node.js)
+    ├── README.md    # Setup, prerequisites, scripts, and command reference
+    ├── ARCHITECTURE.md  # End-to-end architecture, Mermaid flowcharts, and command flows
+    ├── media/       # Local track files (.mp3) and library.json catalog (gitignored)
+    └── src/         # Bot source code (commands, lib services, types)
+```
 
 ## Tech Stack
 
-- **Runtime:** Node.js
+- **Runtime:** Node.js (v20.6+ recommended for native `--env-file` support)
 - **Language:** TypeScript
-- **Discord API:** discord.js
-- **Code Quality:** ESLint
+- **Discord API & Voice:** `discord.js`, `@discordjs/voice`, `ffmpeg-static`, `prism-media`
+- **Code Quality:** ESLint & `typescript-eslint`
+
+## Getting Started
+
+See [bot/README.md](./bot/README.md) for installation, environment configuration, command deployment, and runtime instructions, and [bot/ARCHITECTURE.md](./bot/ARCHITECTURE.md) for a detailed breakdown of the internal execution flow.
