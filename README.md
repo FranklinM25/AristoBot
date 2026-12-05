@@ -4,7 +4,7 @@ A modular Discord bot built with TypeScript, Node.js, and `discord.js` for serve
 
 ## Project Status
 
-**Current Version:** `v0.1.0-alpha`
+**Current Version:** `v1.0.0`
 
 The core Discord bot in `/bot` is operational and includes:
 
