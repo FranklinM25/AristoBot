@@ -17,17 +17,11 @@ import {
 } from '../../lib/playlistService';
 import {
   findTrackByIdOrQuery,
+  formatDuration,
   formatTrackArtists,
   searchTracks,
 } from '../../lib/trackSearch';
 import { BaseCommand } from '../../types';
-
-function formatDuration(seconds: number | null): string {
-  if (seconds === null) return '--:--';
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${mins}:${String(secs).padStart(2, '0')}`;
-}
 
 const playlistCommand: BaseCommand = {
   data: new SlashCommandBuilder()

@@ -11,6 +11,7 @@ import {
   Track,
   TrackMetadataUpdates,
 } from '../types';
+import { getAudioDurationSec } from './audioMetadata';
 import { LibraryError } from './libraryErrors';
 import {
   createLocalTrack,
@@ -64,7 +65,7 @@ export async function scanTracksDirectory(
   } catch (error) {
     throw new LibraryError(
       'IO_ERROR',
-      `Failed to read media/tracks directory: ${(error as Error).message}`,
+      `Failed to read tracks directory (${pathsConfig.tracksDir}): ${(error as Error).message}`,
     );
   }
 
@@ -104,6 +105,8 @@ export async function scanTracksDirectory(
         );
       }
 
+      const durationSec = await getAudioDurationSec(newPath);
+
       const baseTitle = path.basename(
         originalFileName,
         path.extname(originalFileName),
@@ -113,7 +116,7 @@ export async function scanTracksDirectory(
         title: baseTitle || canonicalFileName,
         artists: ['Unknown'],
         genres: [],
-        durationSec: null,
+        durationSec,
         fileName: canonicalFileName,
         markPendingMetadata: true,
       });

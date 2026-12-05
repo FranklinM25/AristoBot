@@ -28,6 +28,13 @@ export interface QueuedTrack {
   requestedById: string;
 }
 
+export interface QueueSnapshot {
+  voiceChannelId: string | null;
+  current: QueuedTrack | null;
+  queue: QueuedTrack[];
+  elapsedSec: number;
+}
+
 export interface GuildPlaybackState {
   guildId: string;
   voiceChannelId: string | null;

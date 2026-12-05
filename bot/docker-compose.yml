@@ -1,0 +1,17 @@
+services:
+  aristobot:
+    build: .
+    container_name: aristobot
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DISCORD_TOKEN: ${DISCORD_TOKEN:?DISCORD_TOKEN is required}
+      CLIENT_ID: ${CLIENT_ID:?CLIENT_ID is required}
+      GUILD_ID: ${GUILD_ID:?GUILD_ID is required}
+      MEDIA_DIR: /app/media
+      FFMPEG_PATH: /usr/bin/ffmpeg
+    volumes:
+      - aristobot_media:/app/media
+
+volumes:
+  aristobot_media:

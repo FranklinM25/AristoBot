@@ -14,7 +14,7 @@ const scanTracksCommand: BaseCommand = {
   data: new SlashCommandBuilder()
     .setName('scan-tracks')
     .setDescription(
-      'Scan media/tracks and verify whether all audio tracks are registered.',
+      'Scan the configured tracks directory and verify whether all audio tracks are registered.',
     )
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addBooleanOption((option) =>

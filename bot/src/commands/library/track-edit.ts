@@ -6,24 +6,27 @@ import {
   SlashCommandBuilder,
 } from 'discord.js';
 
+import { getAudioDurationSec } from '../../lib/audioMetadata';
 import { handleLibraryCommandError } from '../../lib/discordErrorHandler';
+import { resolveLocalTrackPath } from '../../lib/libraryStore';
 import { updateTrackMetadata } from '../../lib/trackScanner';
 import {
   buildCommaAutocompleteChoices,
   findTrackByIdOrQuery,
+  formatDuration,
   formatTrackArtists,
   getUniqueArtists,
   getUniqueGenres,
   searchTracks,
 } from '../../lib/trackSearch';
-import { normalizeTagList, validateDurationSec } from '../../lib/validators';
+import { normalizeTagList } from '../../lib/validators';
 import { BaseCommand } from '../../types';
 
 const trackEditCommand: BaseCommand = {
   data: new SlashCommandBuilder()
     .setName('track-edit')
     .setDescription(
-      'Edit title, artists, genres, or duration for a registered track.',
+      'Edit title, artists, or genres for a registered track (duration is recalculated automatically).',
     )
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addStringOption((option) =>
@@ -52,14 +55,6 @@ const trackEditCommand: BaseCommand = {
         .setName('title')
         .setDescription('New track title (optional)')
         .setMaxLength(120)
-        .setRequired(false),
-    )
-    .addIntegerOption((option) =>
-      option
-        .setName('duration')
-        .setDescription('Duration in seconds (optional)')
-        .setMinValue(1)
-        .setMaxValue(86_400)
         .setRequired(false),
     ),
 
@@ -127,15 +122,14 @@ const trackEditCommand: BaseCommand = {
     const rawTitle = interaction.options.getString('title');
     const rawArtists = interaction.options.getString('artists');
     const rawGenres = interaction.options.getString('genres');
-    const rawDuration = interaction.options.getInteger('duration');
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     try {
-      const durationSec =
-        rawDuration !== null && rawDuration !== undefined
-          ? validateDurationSec(rawDuration)
-          : undefined;
+      const detectedDuration =
+        track.source.kind === 'local'
+          ? await getAudioDurationSec(resolveLocalTrackPath(track))
+          : null;
 
       const artists =
         rawArtists !== null
@@ -157,7 +151,7 @@ const trackEditCommand: BaseCommand = {
         ...(rawTitle !== null ? { title: rawTitle } : {}),
         ...(artists !== undefined ? { artists } : {}),
         ...(genres !== undefined ? { genres } : {}),
-        ...(durationSec !== undefined ? { durationSec } : {}),
+        ...(detectedDuration !== null ? { durationSec: detectedDuration } : {}),
         markReady: true,
       });
 
@@ -171,7 +165,7 @@ const trackEditCommand: BaseCommand = {
           `• **Title:** ${updated.title}`,
           `• **Artists:** ${formatTrackArtists(updated)}`,
           `• **Genres:** ${genreText}`,
-          `• **Duration:** ${updated.durationSec !== null ? `${updated.durationSec}s` : 'Not set'}`,
+          `• **Duration:** ${updated.durationSec !== null ? `${formatDuration(updated.durationSec)} (${updated.durationSec}s)` : 'Not set'}`,
           `• **Status:** \`${updated.status}\``,
         ].join('\n'),
       });

@@ -17,6 +17,7 @@ import {
   AudioProvider,
   GuildPlaybackState,
   QueuedTrack,
+  QueueSnapshot,
   Track,
 } from '../types';
 import { LocalAudioProvider } from './audioProvider';
@@ -361,6 +362,27 @@ class PlayerManager {
       return 0;
     }
     return Math.max(0, Math.floor((Date.now() - state.startedAtMs) / 1000));
+  }
+
+  getQueueSnapshot(guildId: string): QueueSnapshot {
+    const state = this.states.get(guildId);
+    if (!state) {
+      return {
+        voiceChannelId: null,
+        current: null,
+        queue: [],
+        elapsedSec: 0,
+      };
+    }
+
+    return {
+      voiceChannelId: this.isActivelyConnected(state)
+        ? state.voiceChannelId
+        : null,
+      current: state.current,
+      queue: [...state.queue],
+      elapsedSec: this.getElapsedSeconds(guildId),
+    };
   }
 }
 

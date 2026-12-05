@@ -3,10 +3,8 @@ import {
   Routes,
   RESTPostAPIApplicationCommandsJSONBody,
 } from 'discord.js';
-import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { BaseCommand } from './types/index';
+import { discoverCommands } from './lib/commandLoader';
 
 const clientId = process.env.CLIENT_ID;
 const guildId = process.env.GUILD_ID;
@@ -21,9 +19,7 @@ if (!clientId || !guildId || !token) {
 }
 
 // Holds serialized slash command payloads matching Discord's REST API schema
-const commands: RESTPostAPIApplicationCommandsJSONBody[] = [];
 const foldersPath = path.join(__dirname, 'commands');
-const commandFolders = fs.readdirSync(foldersPath);
 
 /**
  * Discovers all slash command modules under `src/commands`, validates their structure,
@@ -31,29 +27,9 @@ const commandFolders = fs.readdirSync(foldersPath);
  */
 (async () => {
   try {
-    for (const folder of commandFolders) {
-      const commandsPath = path.join(foldersPath, folder);
-      const commandFiles = fs
-        .readdirSync(commandsPath)
-        .filter((file) => file.endsWith('.ts') || file.endsWith('.js'));
-
-      for (const file of commandFiles) {
-        const filePath = path.join(commandsPath, file);
-        // Convert filesystem paths to file URLs for cross-platform dynamic ESM/TS imports
-        const fileUrl = pathToFileURL(filePath).href;
-        const imported = await import(fileUrl);
-
-        const command = imported.default as BaseCommand;
-
-        if (command && 'data' in command && 'execute' in command) {
-          commands.push(command.data.toJSON());
-        } else {
-          console.log(
-            `[WARNING] The command at ${filePath} is missing a required "data" or "execute" property.`,
-          );
-        }
-      }
-    }
+    const loadedCommands = await discoverCommands(foldersPath);
+    const commands: RESTPostAPIApplicationCommandsJSONBody[] =
+      loadedCommands.map((command) => command.data.toJSON());
 
     const rest = new REST().setToken(token);
 

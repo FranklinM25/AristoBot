@@ -14,7 +14,7 @@ flowchart TD
 
     Event --> TypeCheck{"Interaction Type?"}
     TypeCheck -- "isAutocomplete()" --> AC["Lookup command.autocomplete(interaction)"]
-    AC --> ACRead["trackSearch / playlistService reads media/library.json"]
+    AC --> ACRead["trackSearch / playlistService reads MEDIA_DIR/library.json"]
     ACRead --> ACResp["interaction.respond(choices <= 25)"]
 
     TypeCheck -- "isChatInputCommand()" --> Exec["Lookup command.execute(interaction)"]
@@ -23,12 +23,13 @@ flowchart TD
     Route -- "Basics: /ping /server /user" --> BasicReply["Read Guild/User context -> interaction.reply()"]
 
     Route -- "Library: /tracks /track-upload /track-edit /scan-tracks /playlist" --> LibLayer["Validators + libraryStore / trackScanner / playlistService"]
-    LibLayer --> DiskIO["Atomic temp-file write to media/library.json & media/tracks/*.mp3"]
+    LibLayer --> DiskIO["Atomic temp-file write to MEDIA_DIR/library.json & MEDIA_DIR/tracks/*.mp3"]
     DiskIO --> LibReply["interaction.reply / editReply"]
 
-    Route -- "Voice: /play /playlist-play /skip /stop" --> VoiceCheck{"In Guild & Valid Voice Channel?"}
+    Route -- "Voice: /play /play-random /playlist-play /queue /skip /stop" --> VoiceCheck{"In Guild & Valid Voice Channel?"}
     VoiceCheck -- "No" --> EphemeralWarn["Ephemeral warning reply"]
-    VoiceCheck -- "Yes (/play or /playlist-play)" --> ResolveTracks["Resolve ready Track(s) from media/library.json"]
+    VoiceCheck -- "Yes (/queue)" --> QueueRead["playerManager.getQueueSnapshot(guildId) -> Ephemeral paginated embed"]
+    VoiceCheck -- "Yes (/play, /play-random, or /playlist-play)" --> ResolveTracks["Resolve ready Track(s) from MEDIA_DIR/library.json (shuffled for /play-random)"]
     ResolveTracks --> Enqueue["playerManager.enqueueAndPlay()"]
 
     Enqueue --> VoiceConn["ensureVoiceConnection(): joinVoiceChannel + Ready check"]
@@ -43,7 +44,7 @@ flowchart TD
 
     EmptyCheck -- "No" --> Provider["AudioProvider.getAudioStream(track)"]
     Provider --> SourceCheck{"track.source.kind?"}
-    SourceCheck -- "'local'" --> LocalStream["LocalAudioProvider: verify path in media/tracks -> fs.createReadStream()"]
+    SourceCheck -- "'local'" --> LocalStream["LocalAudioProvider: resolveLocalTrackPath(track) -> fs.createReadStream()"]
     SourceCheck -- "'drive' (planned / not yet implemented)" --> DriveErr["Throws LibraryError(INVALID_INPUT)"]
 
     LocalStream --> Resource["createAudioResource(stream) + ffmpeg-static"]
@@ -82,14 +83,15 @@ flowchart TD
 
 ## 3. Data Storage & Audio Source Model
 
-All persistent catalog and playlist data lives in `bot/media/library.json` (`LibraryData` in `src/types/library.ts`), managed by `src/lib/libraryStore.ts`:
+All persistent catalog and playlist data is decoupled from `/bot` and stored under `MEDIA_DIR` (resolved via `path.resolve(BOT_ROOT, process.env.MEDIA_DIR?.trim() || '../media')`, defaulting to `../media` at the repository root). This is managed by `src/lib/libraryStore.ts` (`LibraryData` in `src/types/library.ts`):
 
-- **Atomic Writes:** `writeLibrary()` writes JSON to a temporary file (`library.json.<pid>.<uuid>.tmp`) and renames it over `media/library.json` to avoid corruption on partial writes.
+- **Automatic Initialization:** `ensureMediaDirectories()` creates `MEDIA_DIR` and `MEDIA_DIR/tracks/` automatically if they do not exist, and `readLibrary()` initializes an empty `library.json` when missing.
+- **Atomic Writes:** `writeLibrary()` writes JSON to a temporary file (`library.json.<pid>.<uuid>.tmp`) and renames it over `MEDIA_DIR/library.json` to avoid corruption on partial writes.
 - **Tracks (`Track`):**
   - Identified by `trk_<8-char-uuid>`.
   - Fields: `id`, `title`, `artists[]`, `genres[]`, `durationSec`, `status` (`'ready' | 'pending_metadata'`), `source`, `createdAt`, `updatedAt`.
 - **Track Sources (`TrackSource`):**
-  - `LocalTrackSource` (`kind: 'local'`): Points to `media/tracks/<fileName>` via `relativePath`.
+  - `LocalTrackSource` (`kind: 'local'`): Points to `<fileName>` inside `MEDIA_DIR/tracks/` (`relativePath`: `tracks/<fileName>`). Resolved safely via `resolveLocalTrackPath(track)`.
   - `DriveTrackSource` (`kind: 'drive'`): Typed in `src/types/library.ts` with `fileId: string` as the extension point for future Google Drive streaming.
 - **Playlists (`Playlist`):**
   - Identified by `pl_<8-char-uuid>`, scoped to `ownerId` (Discord user ID) and normalized `name` (lowercase, spaces replaced by `-`, matching `/^[a-z0-9_-]+$/`), holding an ordered `trackIds[]` array.
@@ -109,23 +111,24 @@ All persistent catalog and playlist data lives in `bot/media/library.json` (`Lib
 
 1. **`/track-upload`** *(Admin only)*
    - Validates admin permission, `.mp3` extension, and `<= 25 MB` file size.
-   - Normalizes `artists` (1–10 items), `genres` (0–8 items), `title`, and `duration` via `src/lib/validators.ts` (preserving canonical casing of existing artists/genres in `library.json`).
-   - Downloads the Discord attachment via `fetch(attachment.url)` and writes `media/tracks/trk_<id>.mp3`.
-   - Calls `createLocalTrack(..., { markPendingMetadata: false })` so the track is saved in `media/library.json` with `status: 'ready'`.
-   - If any step fails after creating the file path, the partial `.mp3` is unlinked and `handleLibraryCommandError()` sends an ephemeral error.
+   - Normalizes `artists` (1–10 items), `genres` (0–8 items), and `title` via `src/lib/validators.ts` (preserving canonical casing of existing artists/genres in `library.json`).
+   - Ensures storage directories exist and verifies available disk space via `assertSufficientDiskSpace()` (`fs.statfs` against `MEDIA_DIR/tracks` with a 1 MB metadata buffer) both before downloading and before writing.
+   - Downloads the Discord attachment via `fetch(attachment.url)`, writes to a temporary file, renames it atomically to `MEDIA_DIR/tracks/trk_<id>.mp3`, and extracts `durationSec` automatically via `getAudioDurationSec()` (`src/lib/audioMetadata.ts` using `ffmpeg-static`).
+   - Calls `createLocalTrack(..., { markPendingMetadata: false })` so the track is saved in `MEDIA_DIR/library.json` with `status: 'ready'`.
+   - If any step fails (including `ENOSPC`), both the temporary file and target `.mp3` are deleted so no incomplete file remains, and `handleLibraryCommandError()` sends an ephemeral error.
 
 2. **`/scan-tracks`** *(Admin only)*
    - Calls `scanTracksDirectory({ registerMissing })` in `src/lib/trackScanner.ts`.
-   - Compares `.mp3` files in `media/tracks/` against `library.tracks`:
+   - Compares `.mp3` files in `MEDIA_DIR/tracks/` against `library.tracks`:
      - Reports unregistered `.mp3` files on disk, orphan entries in `library.json` whose files are missing, and broken `trackIds` inside playlists.
-     - When `register: true`, renames each unregistered `.mp3` to `trk_<id>.mp3` and registers it via `createLocalTrack()` with `artists: ['Unknown']` and `status: 'pending_metadata'`.
+     - When `register: true`, renames each unregistered `.mp3` to `trk_<id>.mp3`, extracts `durationSec` via `getAudioDurationSec()`, and registers it via `createLocalTrack()` with `artists: ['Unknown']` and `status: 'pending_metadata'`.
 
 3. **`/track-edit`** *(Admin only)*
    - Uses autocomplete on `track` (prioritizing `pending_metadata` tracks via `searchTracks()`), `artists`, and `genres` (comma-aware autocomplete via `buildCommaAutocompleteChoices()`).
-   - Resolves the target track via `findTrackByIdOrQuery()`, validates updates, and calls `updateTrackMetadata(track.id, { ..., markReady: true })`, transitioning `pending_metadata` tracks to `ready`.
+   - Resolves the target track via `findTrackByIdOrQuery()`, automatically recalculates `durationSec` from the local `.mp3` via `getAudioDurationSec()`, validates updates, and calls `updateTrackMetadata(track.id, { ..., markReady: true })`, transitioning `pending_metadata` tracks to `ready`.
 
 4. **`/tracks`**
-   - Reads `media/library.json` and filters by `status`, `artist`, and/or `genre`.
+   - Reads `MEDIA_DIR/library.json` and filters by `status`, `artist`, and/or `genre`.
    - Paginates results (`PAGE_SIZE = 10`) into an ephemeral embed showing track status badges (`✅` / `⏳`), artists, genres, duration, and track ID.
 
 5. **`/playlist` (`create` | `add` | `remove` | `view` | `delete`)**
@@ -140,13 +143,13 @@ All persistent catalog and playlist data lives in `bot/media/library.json` (`Lib
 ```mermaid
 sequenceDiagram
     actor User
-    participant Cmd as Voice Command (/play, /playlist-play, /skip, /stop)
+    participant Cmd as Voice Command (/play, /play-random, /playlist-play, /skip, /stop)
     participant Store as libraryStore / playlistService
     participant PM as PlayerManager (per-guild state)
     participant Prov as AudioProvider (LocalAudioProvider)
     participant Voice as "@discordjs/voice + ffmpeg-static"
 
-    User->>Cmd: /play track:<id|query> or /playlist-play playlist:<name>
+    User->>Cmd: /play, /play-random, or /playlist-play
     Cmd->>Cmd: Validate guild & caller voiceChannel
     Cmd->>Store: Load track(s) & filter status === 'ready'
     Cmd->>PM: enqueueAndPlay({ guildId, channel, tracks, requestedById })
@@ -156,7 +159,7 @@ sequenceDiagram
     alt Player was idle
         PM->>PM: playNextInQueue() shifts next QueuedTrack
         PM->>Prov: getAudioStream(track)
-        Prov->>Prov: Verify local path inside media/tracks & fs.R_OK
+        Prov->>Prov: resolveLocalTrackPath(track) inside MEDIA_DIR/tracks & fs.R_OK
         Prov-->>PM: Node Readable stream
         PM->>Voice: createAudioResource(stream) + player.play(resource)
         Cmd-->>User: "Playing <track> in <channel>"
@@ -180,11 +183,12 @@ sequenceDiagram
    - `ensureVoiceConnection()` checks `channel.joinable`, joins with `selfDeaf: true`, waits up to 15 seconds for `VoiceConnectionStatus.Ready`, and handles unexpected disconnections (attempting reconnection for 5s before cleaning up).
 3. **Audio Provider Abstraction (`src/lib/audioProvider.ts`):**
    - `PlayerManager` depends on the `AudioProvider` interface (`getAudioStream(track: Track): Promise<Readable>`), defaulting to `LocalAudioProvider`.
-   - **Local Playback (Implemented):** `LocalAudioProvider` validates `track.source.kind === 'local'`, resolves `track.source.relativePath` against `pathsConfig.projectRoot`, enforces that the resolved path stays inside `media/tracks` (preventing path traversal), checks `fs.constants.R_OK`, and returns `fs.createReadStream(fullPath)`.
+   - **Local Playback (Implemented):** `LocalAudioProvider` calls `resolveLocalTrackPath(track)` (in `src/lib/libraryStore.ts`), which validates `track.source.kind === 'local'`, resolves `track.source.fileName` inside `MEDIA_DIR/tracks`, prevents path traversal outside the tracks directory, checks `fs.constants.R_OK`, and returns `fs.createReadStream(fullPath)`.
    - **Google Drive Playback (Extension Point):** `DriveTrackSource` (`kind: 'drive'`, `fileId`) is already defined in `src/types/library.ts`. Currently, passing a non-local track to `LocalAudioProvider` throws `LibraryError('INVALID_INPUT', 'Track "<id>" does not have a local source...')`. Supporting Google Drive playback only requires implementing a `DriveAudioProvider` (or composite `AudioProvider` router) that returns a `Readable` stream for `track.source.kind === 'drive'` and injecting it into `PlayerManager`.
 4. **Transcoding & Resource Creation:**
    - `playNextInQueue()` sets `process.env.FFMPEG_PATH` from `ffmpeg-static` if not already set, wraps the `Readable` stream with `createAudioResource(stream, { inlineVolume: false })`, and calls `state.player.play(resource)`.
-5. **Queue Advancement, `/skip`, `/stop`, and Idle Disconnect:**
+5. **Queue Inspection, Advancement, `/skip`, `/stop`, and Idle Disconnect:**
+   - **`/queue`:** Calls `playerManager.getQueueSnapshot(guildId)` to read `current`, `elapsedSec`, `voiceChannelId`, and a copy of `queue` without mutating state, returning an ephemeral paginated embed (10 upcoming tracks per page).
    - **`/skip`:** Verifies a track is playing and the caller is in the same voice channel (`assertSameVoiceChannel`), then calls `state.player.stop(true)`. Stopping the player emits `AudioPlayerStatus.Idle`, triggering `handleTrackFinished()` -> `playNextInQueue()`.
    - **`/stop`:** Verifies the caller is in the same voice channel (when connected), clears `idleTimer`, empties `state.queue`, resets `current` and `startedAtMs`, stops the player, and destroys the `VoiceConnection`.
    - **Auto-Disconnect:** When `playNextInQueue()` finds `state.queue` empty, it starts a 30-second timer (`scheduleIdleDisconnect`). If no new track starts within 30 seconds, `disconnect()` runs automatically.

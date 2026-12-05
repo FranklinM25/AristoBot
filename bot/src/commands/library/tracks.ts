@@ -9,6 +9,7 @@ import {
 import { handleLibraryCommandError } from '../../lib/discordErrorHandler';
 import { readLibrary } from '../../lib/libraryStore';
 import {
+  formatDuration,
   formatTrackArtists,
   getUniqueArtists,
   getUniqueGenres,
@@ -16,13 +17,6 @@ import {
 import { BaseCommand, Track, TrackStatus } from '../../types';
 
 const PAGE_SIZE = 10;
-
-function formatDuration(seconds: number | null): string {
-  if (seconds === null) return '--:--';
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${mins}:${String(secs).padStart(2, '0')}`;
-}
 
 function formatTrackLine(track: Track, index: number): string {
   const statusBadge = track.status === 'ready' ? '✅' : '⏳';

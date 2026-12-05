@@ -10,20 +10,23 @@ import {
   SlashCommandBuilder,
 } from 'discord.js';
 
+import { getAudioDurationSec } from '../../lib/audioMetadata';
 import { handleLibraryCommandError } from '../../lib/discordErrorHandler';
 import { LibraryError } from '../../lib/libraryErrors';
 import {
+  assertSufficientDiskSpace,
   createLocalTrack,
   ensureMediaDirectories,
   pathsConfig,
 } from '../../lib/libraryStore';
 import {
   buildCommaAutocompleteChoices,
+  formatDuration,
   formatTrackArtists,
   getUniqueArtists,
   getUniqueGenres,
 } from '../../lib/trackSearch';
-import { normalizeTagList, validateDurationSec } from '../../lib/validators';
+import { normalizeTagList } from '../../lib/validators';
 import { BaseCommand } from '../../types';
 
 const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -62,14 +65,6 @@ const trackUploadCommand: BaseCommand = {
         .setName('title')
         .setDescription('Track title (defaults to file name if omitted)')
         .setMaxLength(120)
-        .setRequired(false),
-    )
-    .addIntegerOption((option) =>
-      option
-        .setName('duration')
-        .setDescription('Duration in seconds (optional)')
-        .setMinValue(1)
-        .setMaxValue(86_400)
         .setRequired(false),
     ),
 
@@ -124,7 +119,6 @@ const trackUploadCommand: BaseCommand = {
     const rawArtists = interaction.options.getString('artists', true);
     const rawGenres = interaction.options.getString('genres') ?? '';
     const customTitle = interaction.options.getString('title');
-    const rawDuration = interaction.options.getInteger('duration');
 
     const defaultTitle = path
       .basename(attachment.name, path.extname(attachment.name))
@@ -136,9 +130,9 @@ const trackUploadCommand: BaseCommand = {
     const trackId = `trk_${crypto.randomUUID().slice(0, 8)}`;
     const fileName = `${trackId}.mp3`;
     const destinationPath = path.join(pathsConfig.tracksDir, fileName);
+    const tempPath = `${destinationPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
 
     try {
-      const durationSec = validateDurationSec(rawDuration ?? null);
       const artists = normalizeTagList(rawArtists, 'artists', {
         minItems: 1,
         maxItems: 10,
@@ -149,6 +143,7 @@ const trackUploadCommand: BaseCommand = {
       });
 
       await ensureMediaDirectories();
+      await assertSufficientDiskSpace(pathsConfig.tracksDir, attachment.size);
 
       const response = await fetch(attachment.url);
       if (!response.ok) {
@@ -158,8 +153,16 @@ const trackUploadCommand: BaseCommand = {
         );
       }
 
-      const arrayBuffer = await response.arrayBuffer();
-      await fs.writeFile(destinationPath, Buffer.from(arrayBuffer));
+      const fileBuffer = Buffer.from(await response.arrayBuffer());
+      await assertSufficientDiskSpace(
+        pathsConfig.tracksDir,
+        fileBuffer.byteLength,
+      );
+
+      await fs.writeFile(tempPath, fileBuffer);
+      await fs.rename(tempPath, destinationPath);
+
+      const durationSec = await getAudioDurationSec(destinationPath);
 
       const savedTrack = await createLocalTrack({
         id: trackId,
@@ -181,13 +184,29 @@ const trackUploadCommand: BaseCommand = {
           `• **Title:** ${savedTrack.title}`,
           `• **Artists:** ${formatTrackArtists(savedTrack)}`,
           `• **Genres:** ${genreText}`,
+          `• **Duration:** ${savedTrack.durationSec !== null ? `${formatDuration(savedTrack.durationSec)} (${savedTrack.durationSec}s)` : 'Unknown'}`,
           `• **File:** \`${savedTrack.source.kind === 'local' ? savedTrack.source.relativePath : ''}\``,
         ].join('\n'),
       });
     } catch (error) {
-      await fs.unlink(destinationPath).catch(() => undefined);
+      await Promise.all([
+        fs.unlink(tempPath).catch(() => undefined),
+        fs.unlink(destinationPath).catch(() => undefined),
+      ]);
 
-      const handled = await handleLibraryCommandError(interaction, error);
+      const nodeError = error as NodeJS.ErrnoException;
+      const normalizedError =
+        nodeError?.code === 'ENOSPC'
+          ? new LibraryError(
+              'IO_ERROR',
+              'Insufficient disk space while writing the audio file. The incomplete file was removed.',
+            )
+          : error;
+
+      const handled = await handleLibraryCommandError(
+        interaction,
+        normalizedError,
+      );
       if (!handled) {
         console.error(error);
         await interaction.editReply({

@@ -11,8 +11,14 @@ import {
   validateDurationSec,
 } from './validators';
 
-const PROJECT_ROOT = process.cwd();
-const MEDIA_DIR = path.join(PROJECT_ROOT, 'media');
+const BOT_ROOT = path.resolve(__dirname, '..', '..');
+
+function resolveMediaDir(): string {
+  const configured = process.env.MEDIA_DIR?.trim();
+  return path.resolve(BOT_ROOT, configured || '../media');
+}
+
+const MEDIA_DIR = resolveMediaDir();
 const TRACKS_DIR = path.join(MEDIA_DIR, 'tracks');
 const LIBRARY_FILE = path.join(MEDIA_DIR, 'library.json');
 
@@ -62,7 +68,7 @@ function parseLibraryJson(rawContent: string): LibraryData {
   } catch {
     throw new LibraryError(
       'CORRUPT_LIBRARY',
-      'media/library.json contains invalid JSON and could not be parsed.',
+      'library.json contains invalid JSON and could not be parsed.',
     );
   }
 
@@ -73,7 +79,7 @@ function parseLibraryJson(rawContent: string): LibraryData {
   ) {
     throw new LibraryError(
       'CORRUPT_LIBRARY',
-      'Invalid media/library.json structure: expected "tracks" and "playlists" arrays.',
+      'Invalid library.json structure: expected "tracks" and "playlists" arrays.',
     );
   }
 
@@ -84,13 +90,53 @@ function parseLibraryJson(rawContent: string): LibraryData {
   };
 }
 
+const MIN_FREE_SPACE_BUFFER_BYTES = 1 * 1024 * 1024; // 1 MB headroom for library.json atomic writes
+
+function formatMegabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/**
+ * Verifies that the filesystem hosting `targetDir` has enough available space
+ * for `requiredBytes` plus a safety buffer for catalog metadata writes.
+ */
+export async function assertSufficientDiskSpace(
+  targetDir: string,
+  requiredBytes: number,
+  bufferBytes = MIN_FREE_SPACE_BUFFER_BYTES,
+): Promise<void> {
+  let stats;
+  try {
+    stats = await fs.statfs(targetDir);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOSYS' || code === 'ENOTSUP') {
+      return;
+    }
+    throw new LibraryError(
+      'IO_ERROR',
+      `Failed to check available disk space in "${targetDir}": ${(error as Error).message}`,
+    );
+  }
+
+  const availableBytes = Number(stats.bavail) * Number(stats.bsize);
+  const neededBytes = Math.max(0, requiredBytes) + Math.max(0, bufferBytes);
+
+  if (Number.isFinite(availableBytes) && availableBytes < neededBytes) {
+    throw new LibraryError(
+      'IO_ERROR',
+      `Insufficient disk space in storage directory (${formatMegabytes(availableBytes)} available, ${formatMegabytes(neededBytes)} required including metadata buffer).`,
+    );
+  }
+}
+
 export async function ensureMediaDirectories(): Promise<void> {
   try {
     await fs.mkdir(TRACKS_DIR, { recursive: true });
   } catch (error) {
     throw new LibraryError(
       'IO_ERROR',
-      `Failed to create or verify media/tracks directory: ${(error as Error).message}`,
+      `Failed to create or verify tracks directory (${TRACKS_DIR}): ${(error as Error).message}`,
     );
   }
 }
@@ -115,7 +161,7 @@ export async function readLibrary(): Promise<LibraryData> {
 
     throw new LibraryError(
       'IO_ERROR',
-      `Failed to read media/library.json: ${nodeError.message}`,
+      `Failed to read library.json (${LIBRARY_FILE}): ${nodeError.message}`,
     );
   }
 }
@@ -133,7 +179,7 @@ export async function writeLibrary(data: LibraryData): Promise<void> {
     await fs.unlink(tempFile).catch(() => undefined);
     throw new LibraryError(
       'IO_ERROR',
-      `Failed to write media/library.json: ${(error as Error).message}`,
+      `Failed to write library.json (${LIBRARY_FILE}): ${(error as Error).message}`,
     );
   }
 }
@@ -190,7 +236,7 @@ export async function createLocalTrack(
     source: {
       kind: 'local',
       fileName: cleanFileName,
-      relativePath: path.posix.join('media', 'tracks', cleanFileName),
+      relativePath: path.posix.join('tracks', cleanFileName),
     },
     createdAt: now,
     updatedAt: now,
@@ -278,8 +324,31 @@ export async function addTrackToUserPlaylist(
   return playlist;
 }
 
+export function resolveLocalTrackPath(track: Track): string {
+  if (track.source.kind !== 'local') {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      `Track "${track.id}" does not have a local source (received: ${track.source.kind}).`,
+    );
+  }
+
+  const normalizedTracksRoot = path.resolve(TRACKS_DIR);
+  const fullPath = path.resolve(normalizedTracksRoot, track.source.fileName);
+  const relative = path.relative(normalizedTracksRoot, fullPath);
+
+  // Prevent path traversal outside the configured tracks directory
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      'Audio file path is outside the allowed directory.',
+    );
+  }
+
+  return fullPath;
+}
+
 export const pathsConfig = {
-  projectRoot: PROJECT_ROOT,
+  botRoot: BOT_ROOT,
   mediaDir: MEDIA_DIR,
   tracksDir: TRACKS_DIR,
   libraryFile: LIBRARY_FILE,

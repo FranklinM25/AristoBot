@@ -5,6 +5,18 @@ export function formatTrackArtists(track: Pick<Track, 'artists'>): string {
   return track.artists.length > 0 ? track.artists.join(', ') : 'Unknown';
 }
 
+export function formatDuration(seconds: number | null): string {
+  if (seconds === null || seconds < 0) return '--:--';
+  const whole = Math.floor(seconds);
+  const hours = Math.floor(whole / 3600);
+  const mins = Math.floor((whole % 3600) / 60);
+  const secs = whole % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
 export async function getUniqueArtists(query = ''): Promise<string[]> {
   const library = await readLibrary();
   const normalizedQuery = query.trim().toLowerCase();

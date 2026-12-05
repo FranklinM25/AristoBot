@@ -2,9 +2,9 @@ export type TrackStatus = 'ready' | 'pending_metadata';
 
 export interface LocalTrackSource {
   kind: 'local';
-  /** File name inside media/tracks, e.g., trk_01j8x9k2m4.mp3 */
+  /** File name inside the tracks directory, e.g., trk_01j8x9k2m4.mp3 */
   fileName: string;
-  /** Relative path from project root, e.g., media/tracks/trk_01j8x9k2m4.mp3 */
+  /** Relative path from MEDIA_DIR, e.g., tracks/trk_01j8x9k2m4.mp3 */
   relativePath: string;
 }
 

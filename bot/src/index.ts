@@ -1,9 +1,8 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import { Events, GatewayIntentBits, MessageFlags } from 'discord.js';
-import { BaseCommand, ExtendedClient } from './types';
+import { discoverCommands } from './lib/commandLoader';
+import { ExtendedClient } from './types';
 
 const token = process.env.DISCORD_TOKEN;
 
@@ -31,36 +30,10 @@ client.once(Events.ClientReady, (readyClient) => {
  */
 async function loadCommands(): Promise<void> {
   const foldersPath = path.join(__dirname, 'commands');
-  if (!fs.existsSync(foldersPath)) {
-    console.warn(`[WARNING] Commands directory not found at ${foldersPath}.`);
-    return;
-  }
+  const commands = await discoverCommands(foldersPath);
 
-  const entries = fs.readdirSync(foldersPath, { withFileTypes: true });
-  const commandFolders = entries
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name);
-
-  for (const folder of commandFolders) {
-    const commandsPath = path.join(foldersPath, folder);
-    const commandFiles = fs
-      .readdirSync(commandsPath)
-      .filter((file) => file.endsWith('.ts') || file.endsWith('.js'));
-
-    for (const file of commandFiles) {
-      const filePath = path.join(commandsPath, file);
-      const fileUrl = pathToFileURL(filePath).href;
-      const imported = await import(fileUrl);
-      const command = imported.default as BaseCommand;
-
-      if (command && 'data' in command && 'execute' in command) {
-        client.commands.set(command.data.name, command);
-      } else {
-        console.warn(
-          `[WARNING] The command at ${filePath} is missing a required "data" or "execute" property.`,
-        );
-      }
-    }
+  for (const command of commands) {
+    client.commands.set(command.data.name, command);
   }
 }
 
