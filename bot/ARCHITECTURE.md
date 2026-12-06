@@ -8,7 +8,7 @@ This document explains how AristoBot works end-to-end: from startup and command 
 
 ```mermaid
 flowchart TD
-    Startup["1. Startup: src/index.ts"] --> LoadCmds["loadCommands() reads src/commands/*/* into client.commands"]
+    Startup["1. Startup: src/index.ts"] --> LoadCmds["discoverCommands() loads src/commands/*/* into client.commands"]
     LoadCmds --> Login["client.login(DISCORD_TOKEN) with Guilds + GuildVoiceStates intents"]
     Login --> Event["Discord InteractionCreate Event"]
 
@@ -47,7 +47,7 @@ flowchart TD
     SourceCheck -- "'local'" --> LocalStream["LocalAudioProvider: resolveLocalTrackPath(track) -> fs.createReadStream()"]
     SourceCheck -- "'drive' (planned / not yet implemented)" --> DriveErr["Throws LibraryError(INVALID_INPUT)"]
 
-    LocalStream --> Resource["createAudioResource(stream) + ffmpeg-static"]
+    LocalStream --> Resource["createAudioResource(stream) + FFMPEG_PATH / ffmpeg-static"]
     Resource --> PlayAudio["state.player.play(resource) -> Discord Voice"]
     PlayAudio --> TrackEnd["AudioPlayerStatus.Idle or 'error'"]
     TrackEnd --> HandleFinish["handleTrackFinished() -> playNextInQueue()"]
@@ -67,14 +67,19 @@ flowchart TD
 
 ## 2. Startup & Command Registration
 
+Both `src/deploy-commands.ts` and `src/index.ts` share `discoverCommands()` from `src/lib/commandLoader.ts`:
+- Filters subdirectories under `commands/` and loads only runnable `.ts`/`.js` files (ignoring `.d.ts`/`.d.mts`/`.d.cts` declarations and `.map` source maps).
+- Unwraps single or double `.default` exports via `unwrapDefaultExport()` so dynamic `import()` works identically in development (`tsx` over `src/*.ts`) and compiled production (`node dist/*.js`).
+- Validates each command with the `isBaseCommand()` type guard (`data` object + `execute` function).
+
 ### A. Command Deployment (`src/deploy-commands.ts`)
 1. Reads `CLIENT_ID`, `GUILD_ID`, and `DISCORD_TOKEN` from environment variables (fails fast if any are missing).
-2. Scans all subdirectories under `src/commands/` (`basics`, `library`, `voice`) for `.ts` or `.js` modules exporting a `BaseCommand` (`data`, `execute`, optional `autocomplete`).
+2. Calls `discoverCommands()` to load all commands under `commands/`.
 3. Serializes each command with `command.data.toJSON()` and sends a `PUT` request to `Routes.applicationGuildCommands(clientId, guildId)` via Discord's REST API.
 
 ### B. Runtime Boot (`src/index.ts`)
 1. Validates `DISCORD_TOKEN` and instantiates `ExtendedClient` (`src/types/extendedClient.ts`) with `GatewayIntentBits.Guilds` and `GatewayIntentBits.GuildVoiceStates`.
-2. `loadCommands()` imports every command module under `src/commands/*/*` and stores it in `client.commands` (`Collection<string, BaseCommand>`).
+2. `loadCommands()` calls `discoverCommands()` and stores each command in `client.commands` (`Collection<string, BaseCommand>`).
 3. Logs in to Discord and listens for `Events.InteractionCreate`:
    - **Autocomplete (`interaction.isAutocomplete()`):** Dispatches to `command.autocomplete(interaction)`.
    - **Slash Command (`interaction.isChatInputCommand()`):** Dispatches to `command.execute(interaction)`. Any uncaught error falls back to an ephemeral error message.
@@ -83,7 +88,11 @@ flowchart TD
 
 ## 3. Data Storage & Audio Source Model
 
-All persistent catalog and playlist data is decoupled from `/bot` and stored under `MEDIA_DIR` (resolved via `path.resolve(BOT_ROOT, process.env.MEDIA_DIR?.trim() || '../media')`, defaulting to `../media` at the repository root). This is managed by `src/lib/libraryStore.ts` (`LibraryData` in `src/types/library.ts`):
+All persistent catalog and playlist data is decoupled from `/bot` source code and stored under `MEDIA_DIR` (resolved via `path.resolve(BOT_ROOT, process.env.MEDIA_DIR?.trim() || '../media')`):
+- **Docker Compose Deployment:** Uses the Docker-managed named volume `aristobot_media` mounted at `/app/media` (`MEDIA_DIR=/app/media`). Because Docker manages the volume internally rather than binding a host path, storage works identically on Windows, Linux, and macOS.
+- **Native Host Runs:** Defaults to `../media` at the repository root (or any custom relative/absolute path set in `MEDIA_DIR`).
+
+This storage layer is managed by `src/lib/libraryStore.ts` (`LibraryData` in `src/types/library.ts`):
 
 - **Automatic Initialization:** `ensureMediaDirectories()` creates `MEDIA_DIR` and `MEDIA_DIR/tracks/` automatically if they do not exist, and `readLibrary()` initializes an empty `library.json` when missing.
 - **Atomic Writes:** `writeLibrary()` writes JSON to a temporary file (`library.json.<pid>.<uuid>.tmp`) and renames it over `MEDIA_DIR/library.json` to avoid corruption on partial writes.
@@ -113,7 +122,7 @@ All persistent catalog and playlist data is decoupled from `/bot` and stored und
    - Validates admin permission, `.mp3` extension, and `<= 25 MB` file size.
    - Normalizes `artists` (1–10 items), `genres` (0–8 items), and `title` via `src/lib/validators.ts` (preserving canonical casing of existing artists/genres in `library.json`).
    - Ensures storage directories exist and verifies available disk space via `assertSufficientDiskSpace()` (`fs.statfs` against `MEDIA_DIR/tracks` with a 1 MB metadata buffer) both before downloading and before writing.
-   - Downloads the Discord attachment via `fetch(attachment.url)`, writes to a temporary file, renames it atomically to `MEDIA_DIR/tracks/trk_<id>.mp3`, and extracts `durationSec` automatically via `getAudioDurationSec()` (`src/lib/audioMetadata.ts` using `ffmpeg-static`).
+   - Downloads the Discord attachment via `fetch(attachment.url)`, writes to a temporary file, renames it atomically to `MEDIA_DIR/tracks/trk_<id>.mp3`, and extracts `durationSec` automatically via `getAudioDurationSec()` (`src/lib/audioMetadata.ts` using `FFMPEG_PATH` or `ffmpeg-static`).
    - Calls `createLocalTrack(..., { markPendingMetadata: false })` so the track is saved in `MEDIA_DIR/library.json` with `status: 'ready'`.
    - If any step fails (including `ENOSPC`), both the temporary file and target `.mp3` are deleted so no incomplete file remains, and `handleLibraryCommandError()` sends an ephemeral error.
 
@@ -147,7 +156,7 @@ sequenceDiagram
     participant Store as libraryStore / playlistService
     participant PM as PlayerManager (per-guild state)
     participant Prov as AudioProvider (LocalAudioProvider)
-    participant Voice as "@discordjs/voice + ffmpeg-static"
+    participant Voice as "@discordjs/voice + ffmpeg"
 
     User->>Cmd: /play, /play-random, or /playlist-play
     Cmd->>Cmd: Validate guild & caller voiceChannel
@@ -186,7 +195,7 @@ sequenceDiagram
    - **Local Playback (Implemented):** `LocalAudioProvider` calls `resolveLocalTrackPath(track)` (in `src/lib/libraryStore.ts`), which validates `track.source.kind === 'local'`, resolves `track.source.fileName` inside `MEDIA_DIR/tracks`, prevents path traversal outside the tracks directory, checks `fs.constants.R_OK`, and returns `fs.createReadStream(fullPath)`.
    - **Google Drive Playback (Extension Point):** `DriveTrackSource` (`kind: 'drive'`, `fileId`) is already defined in `src/types/library.ts`. Currently, passing a non-local track to `LocalAudioProvider` throws `LibraryError('INVALID_INPUT', 'Track "<id>" does not have a local source...')`. Supporting Google Drive playback only requires implementing a `DriveAudioProvider` (or composite `AudioProvider` router) that returns a `Readable` stream for `track.source.kind === 'drive'` and injecting it into `PlayerManager`.
 4. **Transcoding & Resource Creation:**
-   - `playNextInQueue()` sets `process.env.FFMPEG_PATH` from `ffmpeg-static` if not already set, wraps the `Readable` stream with `createAudioResource(stream, { inlineVolume: false })`, and calls `state.player.play(resource)`.
+   - `playNextInQueue()` sets `process.env.FFMPEG_PATH` from `ffmpeg-static` if not already set (in Docker, `FFMPEG_PATH=/usr/bin/ffmpeg` points to the standalone static binary from `mwader/static-ffmpeg:7.1`), wraps the `Readable` stream with `createAudioResource(stream, { inlineVolume: false })`, and calls `state.player.play(resource)`.
 5. **Queue Inspection, Advancement, `/skip`, `/stop`, and Idle Disconnect:**
    - **`/queue`:** Calls `playerManager.getQueueSnapshot(guildId)` to read `current`, `elapsedSec`, `voiceChannelId`, and a copy of `queue` without mutating state, returning an ephemeral paginated embed (10 upcoming tracks per page).
    - **`/skip`:** Verifies a track is playing and the caller is in the same voice channel (`assertSameVoiceChannel`), then calls `state.player.stop(true)`. Stopping the player emits `AudioPlayerStatus.Idle`, triggering `handleTrackFinished()` -> `playNextInQueue()`.

@@ -15,7 +15,7 @@ Make sure you have the following before setting up the bot:
   - Bot permissions in your server: **View Channels**, **Send Messages**, **Embed Links**, **Connect**, **Speak**, and **Use Application Commands** (plus **Administrator** for users running admin catalog commands)
   - Standard non-privileged Gateway Intents (`Guilds` and `GuildVoiceStates`)
 
-> **Note:** `ffmpeg-static` and `prism-media` are installed as npm dependencies, so you do not need a separate system-wide FFmpeg installation for local `.mp3` playback (though you can override it with `FFMPEG_PATH` if desired).
+> **Note:** `ffmpeg-static` and `prism-media` are installed as npm dependencies, so you do not need a separate system-wide FFmpeg installation for local `.mp3` playback (though you can override it with `FFMPEG_PATH` if desired). In Docker, the image bundles a standalone static `ffmpeg` binary (`mwader/static-ffmpeg:7.1`) at `/usr/bin/ffmpeg` with `FFMPEG_PATH=/usr/bin/ffmpeg`.
 
 ## Installation
 
@@ -64,23 +64,23 @@ npm run build
 npm start
 ```
 
-### Docker Deployment
+### Docker Deployment (Recommended)
 
-Runs the bot inside a `node:24-slim` container as a non-root user (`node`) with system `ffmpeg` and a persistent Docker named volume (`aristobot_media`) mounted at `/app/media`:
+Runs the bot inside a `node:24-slim` container as a non-root user (`node`) with a standalone static `ffmpeg` binary (`mwader/static-ffmpeg:7.1` at `/usr/bin/ffmpeg`) and a Docker-managed persistent named volume (`aristobot_media`) mounted at `/app/media`. Because media storage is managed inside a Docker named volume rather than host-relative paths, deployment behaves consistently across Windows, Linux, and macOS.
 
-Commands are executed from /bot.
+Run all commands from `/bot`:
 
-1. Make sure your `.env` file exists in `/bot` with `DISCORD_TOKEN`, `CLIENT_ID`, and `GUILD_ID`.
+1. Make sure your `.env` file exists in `/bot` with `DISCORD_TOKEN`, `CLIENT_ID`, and `GUILD_ID` (Compose injects them directly into the container environment and overrides `MEDIA_DIR=/app/media` and `FFMPEG_PATH=/usr/bin/ffmpeg`).
 2. Build and start the container in detached mode:
 
    ```bash
    docker compose up -d --build
    ```
 
-3. Deploy slash commands if you haven't registered them yet:
+3. Deploy slash commands using the compiled production script inside the container (`npm run deploy` uses `tsx` from `devDependencies`, which is omitted in the production image):
 
    ```bash
-   docker compose exec aristobot npm run deploy
+   docker compose exec aristobot node dist/deploy-commands.js
    ```
 
 4. Check container status and logs to verify the bot is running and connected:
@@ -90,7 +90,7 @@ Commands are executed from /bot.
    docker compose logs -f aristobot
    ```
 
-**Data Persistence**: Uploaded audio files and library.json are stored in the aristobot_media Docker volume mounted at /app/media, surviving container restarts and image rebuilds. Avoid running docker compose down -v unless you intentionally want to wipe all stored media and playlists.
+**Data Persistence:** Uploaded audio files and `library.json` are stored in the `aristobot_media` Docker named volume mounted at `/app/media` (not in your local project folder), surviving container restarts and image rebuilds. Avoid running `docker compose down -v` unless you intentionally want to wipe all stored media and playlists.
 
 ## Available Scripts
 
@@ -106,12 +106,15 @@ Commands are executed from /bot.
 ## Project Structure
 
 ```text
-../media/                     # Default data directory outside /bot (configurable via MEDIA_DIR)
+../media/                     # Default data directory for native (non-Docker) runs (configurable via MEDIA_DIR)
 ├── library.json              # Track catalog and user playlists store (created automatically)
 └── tracks/                   # Local audio files (trk_<id>.mp3, created automatically)
 
 bot/
+├── .dockerignore             # Files excluded from the Docker build context
 ├── .env.example              # Environment variable template
+├── Dockerfile                # Multi-stage build (builder -> node:24-slim + static ffmpeg)
+├── docker-compose.yml        # Production service with aristobot_media named volume
 ├── eslint.config.mts         # ESLint flat config
 ├── package.json              # Dependencies and npm scripts
 ├── tsconfig.json             # TypeScript configuration (ES2022 / NodeNext)
@@ -123,11 +126,12 @@ bot/
     │   ├── library/          # /tracks, /track-upload, /track-edit, /scan-tracks, /playlist
     │   └── voice/            # /play, /play-random, /playlist-play, /queue, /skip, /stop
     ├── lib/
-    │   ├── audioMetadata.ts      # Automatic audio duration extraction via ffmpeg-static
+    │   ├── audioMetadata.ts      # Automatic audio duration extraction via FFMPEG_PATH / ffmpeg-static
     │   ├── audioProvider.ts      # AudioProvider implementation (LocalAudioProvider)
+    │   ├── commandLoader.ts      # Dynamic command discovery and CommonJS/ESM default unwrapping
     │   ├── discordErrorHandler.ts# Ephemeral LibraryError formatter for interactions
     │   ├── libraryErrors.ts      # Typed LibraryError class
-    │   ├── libraryStore.ts       # MEDIA_DIR resolution, atomic JSON read/write & catalog mutations
+    │   ├── libraryStore.ts       # MEDIA_DIR resolution, disk-space checks, atomic JSON read/write
     │   ├── playerManager.ts      # Per-guild voice connections, queue, and AudioPlayer
     │   ├── playlistService.ts    # User playlist queries and mutations
     │   ├── trackScanner.ts       # Disk scanner for MEDIA_DIR/tracks and metadata updates
@@ -147,7 +151,7 @@ bot/
 ### Library & Playlists
 
 - `/tracks [status] [artist] [genre] [page]` — Lists registered tracks in `library.json` (10 per page) with optional filters and autocomplete.
-- `/track-upload <file> <artists> [genres] [title]` _(Admin)_ — Uploads a `.mp3` attachment (max 25 MB), saves it as `<MEDIA_DIR>/tracks/trk_<id>.mp3`, automatically calculates its duration via `ffmpeg-static`, and registers it as `ready`.
+- `/track-upload <file> <artists> [genres] [title]` _(Admin)_ — Uploads a `.mp3` attachment (max 25 MB), verifies available disk space before downloading/writing, saves it atomically as `<MEDIA_DIR>/tracks/trk_<id>.mp3`, automatically calculates its duration via `ffmpeg`, and registers it as `ready`.
 - `/track-edit <track> [artists] [genres] [title]` _(Admin)_ — Edits metadata for an existing track, automatically recalculates its duration from disk, and marks it `ready`.
 - `/scan-tracks [register]` _(Admin)_ — Scans `<MEDIA_DIR>/tracks/` against `library.json` to detect unregistered files, orphan entries, or broken playlist references. With `register: true`, renames unregistered `.mp3` files to `trk_<id>.mp3`, extracts their duration automatically, and registers them as `pending_metadata`.
 - `/playlist create <name>` — Creates a personal playlist (`[a-z0-9_-]+`, max 50 chars).

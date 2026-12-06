@@ -11,7 +11,8 @@ The core Discord bot in `/bot` is operational and includes:
 - **Utility Slash Commands:** `/ping`, `/server`, and `/user`.
 - **Audio Library & Playlists:** Local `.mp3` track ingestion (`/track-upload`, `/scan-tracks`), metadata editing (`/track-edit`), searchable catalog listing with autocomplete (`/tracks`), and per-user playlists (`/playlist`).
 - **Voice Channel Playback:** Per-guild queue management and inspection (`/queue`), track/playlist/random playback (`/play`, `/play-random`, `/playlist-play`), skipping (`/skip`), stopping (`/stop`), and automatic idle disconnect.
-- **Storage & Extensibility:** JSON-backed catalog (`media/library.json` outside `/bot`, configurable via `MEDIA_DIR`) and an `AudioProvider` interface (`LocalAudioProvider` implemented, with `DriveTrackSource` typed for future Google Drive integration).
+- **Storage & Extensibility:** JSON-backed catalog (`library.json` + `tracks/`), stored in a cross-platform Docker named volume (`aristobot_media` at `/app/media`) when running via Docker Compose, or in `../media` relative to `/bot` by default when running natively (configurable via `MEDIA_DIR`). Includes an `AudioProvider` interface (`LocalAudioProvider` implemented, with `DriveTrackSource` typed for future Google Drive integration).
+- **Containerization:** Multi-stage `Dockerfile` (`node:24-slim` + static `ffmpeg`) and `docker-compose.yml` for OS-independent deployment.
 
 ## Repository Structure
 
@@ -21,16 +22,18 @@ This repository is organized to separate the core bot application from potential
 AristoBot/
 ├── README.md        # Repository overview (this file)
 ├── .gitignore       # Ignores root media/ and .env
-├── media/           # Default external data directory (library.json + tracks/, gitignored)
+├── media/           # Default media directory for native (non-Docker) runs (gitignored)
 └── bot/             # Core Discord bot application (TypeScript / Node.js)
-    ├── README.md    # Setup, prerequisites, scripts, and command reference
+    ├── README.md        # Setup, prerequisites, Docker deployment, and command reference
     ├── ARCHITECTURE.md  # End-to-end architecture, Mermaid flowcharts, and command flows
-    └── src/         # Bot source code (commands, lib services, types)
+    ├── Dockerfile       # Multi-stage production container image
+    ├── docker-compose.yml # Service definition with persistent aristobot_media volume
+    └── src/             # Bot source code (commands, lib services, types)
 ```
 
 ## Tech Stack
 
-- **Runtime:** Node.js (v20.6+ recommended for native `--env-file` support)
+- **Runtime & Containers:** Node.js (v20.6+ for native `--env-file`, or Docker with `node:24-slim`)
 - **Language:** TypeScript
 - **Discord API & Voice:** `discord.js`, `@discordjs/voice`, `ffmpeg-static`, `prism-media`
 - **Code Quality:** ESLint & `typescript-eslint`
