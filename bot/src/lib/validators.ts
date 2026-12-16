@@ -125,3 +125,80 @@ export function validateDurationSec(durationSec: number | null): number | null {
   }
   return durationSec;
 }
+
+/**
+ * Parses a playback seek position given as whole seconds (`"90"`),
+ * `MM:SS` (`"1:30"`), or `HH:MM:SS` (`"1:02:30"`) into integer seconds.
+ */
+export function parseSeekPosition(rawPosition: string): number {
+  const trimmed = rawPosition.trim();
+  if (!trimmed) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      'Position cannot be empty. Use seconds (e.g., 90) or MM:SS (e.g., 1:30).',
+    );
+  }
+
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (!Number.isSafeInteger(seconds) || seconds < 0 || seconds > 86_400) {
+      throw new LibraryError(
+        'INVALID_INPUT',
+        'Position in seconds must be between 0 and 86400.',
+      );
+    }
+    return seconds;
+  }
+
+  const parts = trimmed.split(':');
+  if (parts.length !== 2 && parts.length !== 3) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      'Invalid position format. Use seconds (e.g., 90), MM:SS (e.g., 1:30), or HH:MM:SS (e.g., 1:02:30).',
+    );
+  }
+
+  if (!parts.every((part) => /^\d+$/.test(part))) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      'Invalid position format. Use seconds (e.g., 90), MM:SS (e.g., 1:30), or HH:MM:SS (e.g., 1:02:30).',
+    );
+  }
+
+  const numbers = parts.map(Number);
+
+  if (numbers.length === 2) {
+    const [minutes, seconds] = numbers;
+    if (seconds >= 60) {
+      throw new LibraryError(
+        'INVALID_INPUT',
+        'Seconds in MM:SS format must be between 00 and 59.',
+      );
+    }
+    const total = minutes * 60 + seconds;
+    if (total > 86_400) {
+      throw new LibraryError(
+        'INVALID_INPUT',
+        'Seek position cannot exceed 86400 seconds.',
+      );
+    }
+    return total;
+  }
+
+  const [hours, minutes, seconds] = numbers;
+  if (minutes >= 60 || seconds >= 60) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      'Minutes and seconds in HH:MM:SS format must be between 00 and 59.',
+    );
+  }
+
+  const total = hours * 3600 + minutes * 60 + seconds;
+  if (total > 86_400) {
+    throw new LibraryError(
+      'INVALID_INPUT',
+      'Seek position cannot exceed 86400 seconds.',
+    );
+  }
+  return total;
+}

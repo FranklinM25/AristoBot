@@ -26,7 +26,7 @@ flowchart TD
     LibLayer --> DiskIO["Atomic temp-file write to MEDIA_DIR/library.json & MEDIA_DIR/tracks/*.mp3"]
     DiskIO --> LibReply["interaction.reply / editReply"]
 
-    Route -- "Voice: /play /play-random /playlist-play /pause /resume /queue /skip /stop" --> VoiceCheck{"In Guild & Valid Voice Channel?"}
+    Route -- "Voice: /play /play-random /playlist-play /pause /resume /seek /queue /skip /stop" --> VoiceCheck{"In Guild & Valid Voice Channel?"}
     VoiceCheck -- "No" --> EphemeralWarn["Ephemeral warning reply"]
     VoiceCheck -- "Yes (/queue)" --> QueueRead["playerManager.getQueueSnapshot(guildId) -> Ephemeral paginated embed"]
     VoiceCheck -- "Yes (/play, /play-random, or /playlist-play)" --> ResolveTracks["Resolve ready Track(s) from MEDIA_DIR/library.json (shuffled for /play-random)"]
@@ -54,6 +54,8 @@ flowchart TD
 
     VoiceCheck -- "Yes (/pause or /resume)" --> PauseResume["playerManager.pause() / resume(): assertSameVoiceChannel -> player.pause(true) / unpause()"]
 
+    VoiceCheck -- "Yes (/seek)" --> SeekAction["playerManager.seek(): validate targetSec < durationSec -> FFmpeg PCM stream -> player.play()"]
+
     VoiceCheck -- "Yes (/skip)" --> SkipAction["playerManager.skip(): assertSameVoiceChannel -> player.stop(true)"]
     SkipAction --> TrackEnd
 
@@ -62,6 +64,7 @@ flowchart TD
     LibLayer -. "Throws LibraryError" .-> ErrHandler["handleLibraryCommandError() -> Ephemeral error reply"]
     Enqueue -. "Throws LibraryError" .-> ErrHandler
     PauseResume -. "Throws LibraryError" .-> ErrHandler
+    SeekAction -. "Throws LibraryError" .-> ErrHandler
     SkipAction -. "Throws LibraryError" .-> ErrHandler
     StopAction -. "Throws LibraryError" .-> ErrHandler
 ```
@@ -160,7 +163,7 @@ This storage layer is managed by `src/lib/libraryStore.ts` (`LibraryData` in `sr
 ```mermaid
 sequenceDiagram
     actor User
-    participant Cmd as Voice Command (/play, /play-random, /playlist-play, /pause, /resume, /skip, /stop)
+    participant Cmd as Voice Command (/play, /play-random, /playlist-play, /pause, /resume, /seek, /skip, /stop)
     participant Store as libraryStore / playlistService
     participant PM as PlayerManager (per-guild state)
     participant Prov as AudioProvider (LocalAudioProvider)
@@ -194,21 +197,23 @@ sequenceDiagram
 ```
 
 1. **Per-Guild State (`GuildPlaybackState`):**
-   - `PlayerManager` maintains a `Map<string, GuildPlaybackState>` keyed by `guildId`, storing `voiceChannelId`, `connection`, `player` (`NoSubscriberBehavior.Pause`), `current`, `queue`, `startedAtMs`, `pausedAtMs`, `accumulatedPausedMs`, and `idleTimer`.
+   - `PlayerManager` maintains a `Map<string, GuildPlaybackState>` keyed by `guildId`, storing `voiceChannelId`, `connection`, `player` (`NoSubscriberBehavior.Pause`), `current`, `currentResource`, `seekOffsetMs`, `queue`, and `idleTimer`.
 2. **Channel & Connection Guards:**
    - If the bot is already playing or has a non-empty queue in another voice channel of the same server, `enqueueAndPlay()` throws a `LibraryError('INVALID_INPUT', ...)` instead of interrupting playback.
    - `ensureVoiceConnection()` checks `channel.joinable`, joins with `selfDeaf: true`, waits up to 15 seconds for `VoiceConnectionStatus.Ready`, and handles unexpected disconnections (attempting reconnection for 5s before cleaning up).
 3. **Audio Provider Abstraction (`src/lib/audioProvider.ts`):**
-   - `PlayerManager` depends on the `AudioProvider` interface (`getAudioStream(track: Track): Promise<Readable>`), defaulting to `LocalAudioProvider`.
-   - **Local Playback (Implemented):** `LocalAudioProvider` calls `resolveLocalTrackPath(track)` (in `src/lib/libraryStore.ts`), which validates `track.source.kind === 'local'`, resolves `track.source.fileName` inside `MEDIA_DIR/tracks`, prevents path traversal outside the tracks directory, checks `fs.constants.R_OK`, and returns `fs.createReadStream(fullPath)`.
-   - **Google Drive Playback (Extension Point):** `DriveTrackSource` (`kind: 'drive'`, `fileId`) is already defined in `src/types/library.ts`. Currently, passing a non-local track to `LocalAudioProvider` throws `LibraryError('INVALID_INPUT', 'Track "<id>" does not have a local source...')`. Supporting Google Drive playback only requires implementing a `DriveAudioProvider` (or composite `AudioProvider` router) that returns a `Readable` stream for `track.source.kind === 'drive'` and injecting it into `PlayerManager`.
+   - `PlayerManager` depends on the `AudioProvider` interface (`getAudioStream(track: Track, options?: { seekSec?: number }): Promise<AudioStreamResult>`), defaulting to `LocalAudioProvider`.
+   - **Local Playback (Implemented):** `LocalAudioProvider` calls `resolveLocalTrackPath(track)` (in `src/lib/libraryStore.ts`), which validates `track.source.kind === 'local'`, resolves `track.source.fileName` inside `MEDIA_DIR/tracks`, prevents path traversal outside the tracks directory, and checks `fs.constants.R_OK`. When `seekSec === 0`, it returns `fs.createReadStream(fullPath)` with `StreamType.Arbitrary`. When `seekSec > 0`, it spawns FFmpeg (`FFMPEG_PATH` / `ffmpeg-static`) at `-ss <seekSec>` outputting `48 kHz` stereo `s16le` PCM with `StreamType.Raw`, killing the child process cleanly if the consumer destroys the stream early.
+   - **Google Drive Playback (Extension Point):** `DriveTrackSource` (`kind: 'drive'`, `fileId`) is already defined in `src/types/library.ts`. Currently, passing a non-local track to `LocalAudioProvider` throws `LibraryError('INVALID_INPUT', 'Track "<id>" does not have a local source...')`. Supporting Google Drive playback only requires implementing a `DriveAudioProvider` (or composite `AudioProvider` router) that returns an `AudioStreamResult` for `track.source.kind === 'drive'` and injecting it into `PlayerManager`.
 4. **Transcoding & Resource Creation:**
-   - `playNextInQueue()` sets `process.env.FFMPEG_PATH` from `ffmpeg-static` if not already set (in Docker, `FFMPEG_PATH=/usr/bin/ffmpeg` points to the standalone static binary from `mwader/static-ffmpeg:7.1`), wraps the `Readable` stream with `createAudioResource(stream, { inlineVolume: false })`, and calls `state.player.play(resource)`.
-5. **Queue Inspection, Pause/Resume, Advancement, `/skip`, `/stop`, and Idle Disconnect:**
-   - **`/queue`:** Calls `playerManager.getQueueSnapshot(guildId)` to read `current`, `elapsedSec`, `isPaused`, `voiceChannelId`, and a copy of `queue` without mutating state, returning an ephemeral paginated embed (10 upcoming tracks per page).
-   - **`/pause` & `/resume`:** Verify a track is active and the caller is in the same voice channel (`assertSameVoiceChannel`), then call `state.player.pause(true)` or `state.player.unpause()`. Pausing does not emit `AudioPlayerStatus.Idle`, so the queue, voice connection, and idle timer remain intact while `pausedAtMs` and `accumulatedPausedMs` keep `getElapsedSeconds()` frozen during the pause.
+   - `createTrackResource()` sets `process.env.FFMPEG_PATH` from `ffmpeg-static` if not already set (in Docker, `FFMPEG_PATH=/usr/bin/ffmpeg` points to the standalone static binary from `mwader/static-ffmpeg:7.1`), wraps the stream with `createAudioResource(stream, { inputType, inlineVolume: false })`, and calls `state.player.play(resource)`.
+5. **Queue Inspection, Exact Progress, Pause/Resume, Seeking, Advancement, `/skip`, `/stop`, and Idle Disconnect:**
+   - **`/queue`:** Calls `playerManager.getQueueSnapshot(guildId)` to read `current`, `elapsedSec`, `elapsedMs`, `durationMs`, `isPaused`, `voiceChannelId`, and a copy of `queue` without mutating state, returning an ephemeral paginated embed (10 upcoming tracks per page).
+   - **Exact Progress Tracking:** `getElapsedMs()` computes `seekOffsetMs + (currentResource?.playbackDuration ?? 0)`, counting actual Opus frames dispatched by `@discordjs/voice` (so it automatically excludes FFmpeg startup buffering and freezes during `Paused`, `AutoPaused`, and `Buffering`) and clamping to `[0, durationSec * 1000]`.
+   - **`/pause` & `/resume`:** Verify a track is active and the caller is in the same voice channel (`assertSameVoiceChannel`), then call `state.player.pause(true)` or `state.player.unpause()`. Pausing does not emit `AudioPlayerStatus.Idle`, so the queue, voice connection, and idle timer remain intact while `AudioResource.playbackDuration` freezes automatically.
+   - **`/seek`:** Parses `position` (`MM:SS`, `HH:MM:SS`, or seconds) via `parseSeekPosition()`, verifies `0 <= targetSec < durationSec`, opens a seeked stream via `createTrackResource(track, targetSec)`, updates `state.currentResource` and `state.seekOffsetMs = targetSec * 1000`, and calls `state.player.play(resource)` (which replaces the active resource without emitting `Idle`).
    - **`/skip`:** Verifies a track is playing (or paused) and the caller is in the same voice channel (`assertSameVoiceChannel`), then calls `state.player.stop(true)`. Stopping the player emits `AudioPlayerStatus.Idle`, triggering `handleTrackFinished()` -> `playNextInQueue()`.
-   - **`/stop`:** Verifies the caller is in the same voice channel (when connected), clears `idleTimer`, empties `state.queue`, resets `current`, `startedAtMs`, `pausedAtMs`, and `accumulatedPausedMs`, stops the player, and destroys the `VoiceConnection`.
+   - **`/stop`:** Verifies the caller is in the same voice channel (when connected), clears `idleTimer`, empties `state.queue`, resets `current`, `currentResource`, and `seekOffsetMs`, stops the player, and destroys the `VoiceConnection`.
    - **Auto-Disconnect:** When `playNextInQueue()` finds `state.queue` empty, it starts a 30-second timer (`scheduleIdleDisconnect`). If no new track starts within 30 seconds, `disconnect()` runs automatically.
 
 ---

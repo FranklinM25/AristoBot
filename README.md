@@ -4,13 +4,13 @@ A modular Discord bot built with TypeScript, Node.js, and `discord.js` for serve
 
 ## Project Status
 
-**Current Version:** `v1.1.0`
+**Current Version:** `v1.2.0`
 
 The core Discord bot in `/bot` is operational and includes:
 
 - **Utility Slash Commands:** `/ping`, `/server`, and `/user`.
 - **Audio Library & Playlists:** Local `.mp3` track ingestion (`/track-upload`, `/scan-tracks`), metadata editing (`/track-edit`), track deletion (`/track-delete`), searchable catalog listing with autocomplete (`/tracks`), and per-user playlists (`/playlist`).
-- **Voice Channel Playback:** Per-guild queue management and inspection (`/queue`), track/playlist/random playback (`/play`, `/play-random`, `/playlist-play`), pausing/resuming (`/pause`, `/resume`), skipping (`/skip`), stopping (`/stop`), and automatic idle disconnect.
+- **Voice Channel Playback:** Per-guild queue management and inspection (`/queue`), track/playlist/random playback (`/play`, `/play-random`, `/playlist-play`), pausing/resuming (`/pause`, `/resume`), seeking (`/seek`), skipping (`/skip`), stopping (`/stop`), and automatic idle disconnect.
 - **Storage & Extensibility:** JSON-backed catalog (`library.json` + `tracks/`), stored in a cross-platform Docker named volume (`aristobot_media` at `/app/media`) when running via Docker Compose, or in `../media` relative to `/bot` by default when running natively (configurable via `MEDIA_DIR`). Includes an `AudioProvider` interface (`LocalAudioProvider` implemented, with `DriveTrackSource` typed for future Google Drive integration).
 - **Containerization:** Multi-stage `Dockerfile` (`node:24-slim` + static `ffmpeg`) and `docker-compose.yml` for OS-independent deployment.
 

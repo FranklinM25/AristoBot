@@ -1,7 +1,6 @@
-import { Readable } from 'node:stream';
-
 import {
   AudioPlayerStatus,
+  AudioResource,
   createAudioPlayer,
   createAudioResource,
   entersState,
@@ -22,6 +21,7 @@ import {
 } from '../types';
 import { LocalAudioProvider } from './audioProvider';
 import { LibraryError } from './libraryErrors';
+import { formatDuration } from './trackSearch';
 
 class PlayerManager {
   private readonly states = new Map<string, GuildPlaybackState>();
@@ -47,10 +47,9 @@ class PlayerManager {
       connection: null,
       player,
       current: null,
+      currentResource: null,
+      seekOffsetMs: 0,
       queue: [],
-      startedAtMs: null,
-      pausedAtMs: null,
-      accumulatedPausedMs: 0,
       idleTimer: null,
     };
 
@@ -162,10 +161,9 @@ class PlayerManager {
         state.connection = null;
         state.voiceChannelId = null;
         state.current = null;
+        state.currentResource = null;
+        state.seekOffsetMs = 0;
         state.queue = [];
-        state.startedAtMs = null;
-        state.pausedAtMs = null;
-        state.accumulatedPausedMs = 0;
       }
     });
 
@@ -192,6 +190,25 @@ class PlayerManager {
     return connection;
   }
 
+  private async createTrackResource(
+    track: Track,
+    seekSec = 0,
+  ): Promise<AudioResource> {
+    // Ensure ffmpeg-static binary is exposed if no custom FFMPEG_PATH is set
+    if (ffmpegPath && process.env.FFMPEG_PATH === undefined) {
+      process.env.FFMPEG_PATH = ffmpegPath;
+    }
+
+    const { stream, inputType } = await this.provider.getAudioStream(track, {
+      seekSec,
+    });
+
+    return createAudioResource(stream, {
+      inputType,
+      inlineVolume: false,
+    });
+  }
+
   private async playNextInQueue(
     guildId: string,
     isFirstInBatch = false,
@@ -201,28 +218,17 @@ class PlayerManager {
 
     if (!nextItem) {
       state.current = null;
-      state.startedAtMs = null;
-      state.pausedAtMs = null;
-      state.accumulatedPausedMs = 0;
+      state.currentResource = null;
+      state.seekOffsetMs = 0;
       this.scheduleIdleDisconnect(state);
       return;
     }
 
-    const stream: Readable = await this.provider.getAudioStream(nextItem.track);
-
-    const resource = createAudioResource(stream, {
-      inlineVolume: false,
-    });
-
-    // Ensure ffmpeg-static binary is exposed if no custom FFMPEG_PATH is set
-    if (ffmpegPath && process.env.FFMPEG_PATH === undefined) {
-      process.env.FFMPEG_PATH = ffmpegPath;
-    }
+    const resource = await this.createTrackResource(nextItem.track, 0);
 
     state.current = nextItem;
-    state.startedAtMs = Date.now();
-    state.pausedAtMs = null;
-    state.accumulatedPausedMs = 0;
+    state.currentResource = resource;
+    state.seekOffsetMs = 0;
     this.clearIdleTimer(state);
     state.player.play(resource);
 
@@ -234,9 +240,8 @@ class PlayerManager {
   private async handleTrackFinished(guildId: string): Promise<void> {
     const state = this.getOrCreateState(guildId);
     state.current = null;
-    state.startedAtMs = null;
-    state.pausedAtMs = null;
-    state.accumulatedPausedMs = 0;
+    state.currentResource = null;
+    state.seekOffsetMs = 0;
 
     try {
       await this.playNextInQueue(guildId, false);
@@ -316,7 +321,7 @@ class PlayerManager {
 
   /**
    * Pauses active playback for the guild without clearing the queue or
-   * disconnecting from the voice channel, freezing elapsed playback time.
+   * disconnecting from the voice channel.
    */
   pause(
     guildId: string,
@@ -340,16 +345,12 @@ class PlayerManager {
       return { item: state.current, alreadyPaused: true };
     }
 
-    const paused = state.player.pause(true);
-    if (paused && state.pausedAtMs === null) {
-      state.pausedAtMs = Date.now();
-    }
-
+    state.player.pause(true);
     return { item: state.current, alreadyPaused: false };
   }
 
   /**
-   * Resumes paused playback for the guild and adjusts accumulated pause time.
+   * Resumes paused playback for the guild.
    */
   resume(
     guildId: string,
@@ -374,12 +375,67 @@ class PlayerManager {
     }
 
     state.player.unpause();
-    if (state.pausedAtMs !== null) {
-      state.accumulatedPausedMs += Math.max(0, Date.now() - state.pausedAtMs);
-      state.pausedAtMs = null;
+    return { item: state.current, alreadyPlaying: false };
+  }
+
+  /**
+   * Seeks the currently playing track to an exact position in seconds (`0 <= targetSec < durationSec`).
+   */
+  async seek(
+    guildId: string,
+    targetSec: number,
+    requesterVoiceChannelId?: string,
+  ): Promise<{ item: QueuedTrack; positionSec: number }> {
+    const state = this.states.get(guildId);
+    if (!state || !state.current) {
+      throw new LibraryError(
+        'NOT_FOUND',
+        'No track is currently playing in this server.',
+      );
     }
 
-    return { item: state.current, alreadyPlaying: false };
+    this.assertSameVoiceChannel(
+      state,
+      requesterVoiceChannelId,
+      'seek in the current track',
+    );
+
+    if (!Number.isInteger(targetSec) || targetSec < 0) {
+      throw new LibraryError(
+        'INVALID_INPUT',
+        'Seek position must be a non-negative integer number of seconds.',
+      );
+    }
+
+    const durationSec = state.current.track.durationSec;
+    if (durationSec !== null && targetSec >= durationSec) {
+      throw new LibraryError(
+        'INVALID_INPUT',
+        `Position ${formatDuration(targetSec)} must be shorter than the track duration (${formatDuration(durationSec)}). Use \`/skip\` to move to the next track.`,
+      );
+    }
+
+    const targetItem = state.current;
+    const resource = await this.createTrackResource(targetItem.track, targetSec);
+
+    // Guard against concurrent skip/stop while the stream was initializing
+    if (state.current !== targetItem) {
+      resource.playStream.destroy();
+      throw new LibraryError(
+        'NOT_FOUND',
+        'The active track changed before seeking completed.',
+      );
+    }
+
+    state.currentResource = resource;
+    state.seekOffsetMs = targetSec * 1000;
+    this.clearIdleTimer(state);
+    state.player.play(resource);
+
+    return {
+      item: targetItem,
+      positionSec: targetSec,
+    };
   }
 
   /**
@@ -445,9 +501,8 @@ class PlayerManager {
     this.clearIdleTimer(state);
     state.queue = [];
     state.current = null;
-    state.startedAtMs = null;
-    state.pausedAtMs = null;
-    state.accumulatedPausedMs = 0;
+    state.currentResource = null;
+    state.seekOffsetMs = 0;
 
     state.player.stop(true);
 
@@ -471,15 +526,27 @@ class PlayerManager {
     return state.voiceChannelId;
   }
 
-  getElapsedSeconds(guildId: string): number {
+  /**
+   * Returns exact elapsed playback milliseconds for the active track,
+   * derived from `seekOffsetMs + AudioResource.playbackDuration` and clamped
+   * to the track's known duration.
+   */
+  getElapsedMs(guildId: string): number {
     const state = this.states.get(guildId);
-    if (!state || !state.current || state.startedAtMs === null) {
+    if (!state || !state.current) {
       return 0;
     }
-    const effectiveNow = state.pausedAtMs ?? Date.now();
-    const activeMs =
-      effectiveNow - state.startedAtMs - state.accumulatedPausedMs;
-    return Math.max(0, Math.floor(activeMs / 1000));
+    const rawMs =
+      state.seekOffsetMs + (state.currentResource?.playbackDuration ?? 0);
+    const durationSec = state.current.track.durationSec;
+    if (durationSec !== null) {
+      return Math.min(Math.max(0, rawMs), durationSec * 1000);
+    }
+    return Math.max(0, rawMs);
+  }
+
+  getElapsedSeconds(guildId: string): number {
+    return Math.floor(this.getElapsedMs(guildId) / 1000);
   }
 
   getQueueSnapshot(guildId: string): QueueSnapshot {
@@ -490,9 +557,14 @@ class PlayerManager {
         current: null,
         queue: [],
         elapsedSec: 0,
+        elapsedMs: 0,
+        durationMs: null,
         isPaused: false,
       };
     }
+
+    const elapsedMs = this.getElapsedMs(guildId);
+    const durationSec = state.current?.track.durationSec ?? null;
 
     return {
       voiceChannelId: this.isActivelyConnected(state)
@@ -500,7 +572,9 @@ class PlayerManager {
         : null,
       current: state.current,
       queue: [...state.queue],
-      elapsedSec: this.getElapsedSeconds(guildId),
+      elapsedSec: Math.floor(elapsedMs / 1000),
+      elapsedMs,
+      durationMs: durationSec !== null ? durationSec * 1000 : null,
       isPaused: Boolean(state.current) && this.isPlayerPaused(state),
     };
   }

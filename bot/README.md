@@ -124,7 +124,7 @@ bot/
     ├── commands/
     │   ├── basics/           # /ping, /server, /user
     │   ├── library/          # /tracks, /track-upload, /track-edit, /track-delete, /scan-tracks, /playlist
-    │   └── voice/            # /play, /play-random, /playlist-play, /pause, /resume, /queue, /skip, /stop
+    │   └── voice/            # /play, /play-random, /playlist-play, /pause, /resume, /seek, /queue, /skip, /stop
     ├── lib/
     │   ├── audioMetadata.ts      # Automatic audio duration extraction via FFMPEG_PATH / ffmpeg-static
     │   ├── audioProvider.ts      # AudioProvider implementation (LocalAudioProvider)
@@ -169,5 +169,6 @@ bot/
 - `/queue [page]` — Shows the currently playing track (with elapsed time and paused status) and paginated upcoming tracks in the server queue.
 - `/pause` — Pauses the current track in your voice channel without clearing the queue or disconnecting.
 - `/resume` — Resumes playback of the paused track in your voice channel.
+- `/seek <position>` — Jumps to an exact timestamp (`MM:SS`, `HH:MM:SS`, or seconds) in the currently playing track.
 - `/skip` — Skips the currently playing track in your voice channel.
 - `/stop` — Stops playback, clears the guild queue, and disconnects from the voice channel.

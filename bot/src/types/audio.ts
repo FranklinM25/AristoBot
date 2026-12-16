@@ -1,5 +1,10 @@
 import { Readable } from 'node:stream';
-import { AudioPlayer, VoiceConnection } from '@discordjs/voice';
+import {
+  AudioPlayer,
+  AudioResource,
+  StreamType,
+  VoiceConnection,
+} from '@discordjs/voice';
 import { Track } from './library';
 
 export type LibraryErrorCode =
@@ -9,8 +14,20 @@ export type LibraryErrorCode =
   | 'CORRUPT_LIBRARY'
   | 'IO_ERROR';
 
+export interface AudioStreamOptions {
+  seekSec?: number;
+}
+
+export interface AudioStreamResult {
+  stream: Readable;
+  inputType: StreamType;
+}
+
 export interface AudioProvider {
-  getAudioStream(track: Track): Promise<Readable>;
+  getAudioStream(
+    track: Track,
+    options?: AudioStreamOptions,
+  ): Promise<AudioStreamResult>;
 }
 
 export interface CreateLocalTrackInput {
@@ -33,6 +50,8 @@ export interface QueueSnapshot {
   current: QueuedTrack | null;
   queue: QueuedTrack[];
   elapsedSec: number;
+  elapsedMs: number;
+  durationMs: number | null;
   isPaused: boolean;
 }
 
@@ -42,10 +61,9 @@ export interface GuildPlaybackState {
   connection: VoiceConnection | null;
   player: AudioPlayer;
   current: QueuedTrack | null;
+  currentResource: AudioResource | null;
+  seekOffsetMs: number;
   queue: QueuedTrack[];
-  startedAtMs: number | null;
-  pausedAtMs: number | null;
-  accumulatedPausedMs: number;
   idleTimer: NodeJS.Timeout | null;
   onTrackStart?: (item: QueuedTrack, isFirstInBatch: boolean) => void;
 }
