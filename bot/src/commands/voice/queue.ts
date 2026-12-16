@@ -59,7 +59,7 @@ const queueCommand: BaseCommand = {
         : '';
 
       embed.addFields({
-        name: '▶️ Now Playing',
+        name: snapshot.isPaused ? '⏸️ Now Playing (Paused)' : '▶️ Now Playing',
         value: `**${track.title}** — *${formatTrackArtists(track)}*\n\`[${elapsed} / ${total}]\` • Requested by <@${requestedById}>${channelSuffix}`,
       });
     }

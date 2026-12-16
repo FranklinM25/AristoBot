@@ -33,6 +33,7 @@ export interface QueueSnapshot {
   current: QueuedTrack | null;
   queue: QueuedTrack[];
   elapsedSec: number;
+  isPaused: boolean;
 }
 
 export interface GuildPlaybackState {
@@ -43,6 +44,8 @@ export interface GuildPlaybackState {
   current: QueuedTrack | null;
   queue: QueuedTrack[];
   startedAtMs: number | null;
+  pausedAtMs: number | null;
+  accumulatedPausedMs: number;
   idleTimer: NodeJS.Timeout | null;
   onTrackStart?: (item: QueuedTrack, isFirstInBatch: boolean) => void;
 }

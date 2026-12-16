@@ -18,7 +18,7 @@ export async function getAudioDurationSec(
   const resolvedFfmpegPath =
     process.env.FFMPEG_PATH?.trim() || ffmpegPath || 'ffmpeg';
 
-  let stderr = '';
+  let stderr: string;
   try {
     const result = await execFileAsync(resolvedFfmpegPath, ['-i', filePath], {
       windowsHide: true,

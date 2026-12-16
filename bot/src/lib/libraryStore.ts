@@ -347,6 +347,108 @@ export function resolveLocalTrackPath(track: Track): string {
   return fullPath;
 }
 
+/**
+ * Summary of a track deletion operation across disk, catalog, and playlists.
+ */
+export interface DeleteTrackResult {
+  track: Track;
+  fileDeleted: boolean;
+  fileMissing: boolean;
+  cleanedPlaylistsCount: number;
+}
+
+/**
+ * Deletes a local audio file from disk, treating `ENOENT` as already missing
+ * and retrying briefly on transient `EBUSY`/`EPERM` file-handle locks.
+ */
+async function unlinkLocalAudioFile(
+  filePath: string,
+): Promise<{ fileDeleted: boolean; fileMissing: boolean }> {
+  const maxAttempts = 3;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await fs.unlink(filePath);
+      return { fileDeleted: true, fileMissing: false };
+    } catch (error) {
+      const nodeError = error as NodeJS.ErrnoException;
+      if (nodeError.code === 'ENOENT') {
+        return { fileDeleted: false, fileMissing: true };
+      }
+
+      if (
+        (nodeError.code === 'EBUSY' || nodeError.code === 'EPERM') &&
+        attempt < maxAttempts
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        continue;
+      }
+
+      throw new LibraryError(
+        'IO_ERROR',
+        `Failed to delete audio file "${filePath}": ${nodeError.message}`,
+      );
+    }
+  }
+
+  return { fileDeleted: false, fileMissing: false };
+}
+
+/**
+ * Permanently removes a track from disk (for local sources), deletes its catalog
+ * entry from `library.json`, and strips its ID from any user playlists.
+ */
+export async function deleteTrackFromLibrary(
+  trackId: string,
+): Promise<DeleteTrackResult> {
+  const cleanTrackId = normalizeText(trackId, 'trackId', 80);
+  const library = await readLibrary();
+  const trackIndex = library.tracks.findIndex(
+    (item) => item.id === cleanTrackId,
+  );
+
+  if (trackIndex === -1) {
+    throw new LibraryError(
+      'NOT_FOUND',
+      `Track with ID "${cleanTrackId}" was not found.`,
+    );
+  }
+
+  const track = library.tracks[trackIndex];
+  let fileDeleted = false;
+  let fileMissing = false;
+
+  if (track.source.kind === 'local') {
+    const filePath = resolveLocalTrackPath(track);
+    const unlinkResult = await unlinkLocalAudioFile(filePath);
+    fileDeleted = unlinkResult.fileDeleted;
+    fileMissing = unlinkResult.fileMissing;
+  }
+
+  library.tracks.splice(trackIndex, 1);
+
+  const now = new Date().toISOString();
+  let cleanedPlaylistsCount = 0;
+
+  for (const playlist of library.playlists) {
+    const filteredIds = playlist.trackIds.filter((id) => id !== cleanTrackId);
+    if (filteredIds.length !== playlist.trackIds.length) {
+      playlist.trackIds = filteredIds;
+      playlist.updatedAt = now;
+      cleanedPlaylistsCount += 1;
+    }
+  }
+
+  await writeLibrary(library);
+
+  return {
+    track,
+    fileDeleted,
+    fileMissing,
+    cleanedPlaylistsCount,
+  };
+}
+
 export const pathsConfig = {
   botRoot: BOT_ROOT,
   mediaDir: MEDIA_DIR,

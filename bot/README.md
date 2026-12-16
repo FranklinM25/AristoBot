@@ -100,7 +100,7 @@ Run all commands from `/bot`:
 | `npm run deploy`   | `tsx --env-file=.env src/deploy-commands.ts` | Registers/updates guild slash commands via Discord REST API.                     |
 | `npm run build`    | `tsc`                                        | Compiles `src/` into `dist/`.                                                    |
 | `npm start`        | `node --env-file=.env dist/index.js`         | Runs the compiled production build from `dist/`.                                 |
-| `npm run lint`     | `eslint .`                                   | Lints the codebase with ESLint (requires `jiti` if loading `eslint.config.mts`). |
+| `npm run lint`     | `eslint .`                                   | Lints the codebase with ESLint using `eslint.config.mjs`.                        |
 | `npm run lint:fix` | `eslint . --fix`                             | Automatically fixes lint issues where supported.                                 |
 
 ## Project Structure
@@ -115,7 +115,7 @@ bot/
 ├── .env.example              # Environment variable template
 ├── Dockerfile                # Multi-stage build (builder -> node:24-slim + static ffmpeg)
 ├── docker-compose.yml        # Production service with aristobot_media named volume
-├── eslint.config.mts         # ESLint flat config
+├── eslint.config.mjs         # ESLint flat config
 ├── package.json              # Dependencies and npm scripts
 ├── tsconfig.json             # TypeScript configuration (ES2022 / NodeNext)
 └── src/
@@ -123,8 +123,8 @@ bot/
     ├── deploy-commands.ts    # Guild slash command registration script
     ├── commands/
     │   ├── basics/           # /ping, /server, /user
-    │   ├── library/          # /tracks, /track-upload, /track-edit, /scan-tracks, /playlist
-    │   └── voice/            # /play, /play-random, /playlist-play, /queue, /skip, /stop
+    │   ├── library/          # /tracks, /track-upload, /track-edit, /track-delete, /scan-tracks, /playlist
+    │   └── voice/            # /play, /play-random, /playlist-play, /pause, /resume, /queue, /skip, /stop
     ├── lib/
     │   ├── audioMetadata.ts      # Automatic audio duration extraction via FFMPEG_PATH / ffmpeg-static
     │   ├── audioProvider.ts      # AudioProvider implementation (LocalAudioProvider)
@@ -153,6 +153,7 @@ bot/
 - `/tracks [status] [artist] [genre] [page]` — Lists registered tracks in `library.json` (10 per page) with optional filters and autocomplete.
 - `/track-upload <file> <artists> [genres] [title]` _(Admin)_ — Uploads a `.mp3` attachment (max 25 MB), verifies available disk space before downloading/writing, saves it atomically as `<MEDIA_DIR>/tracks/trk_<id>.mp3`, automatically calculates its duration via `ffmpeg`, and registers it as `ready`.
 - `/track-edit <track> [artists] [genres] [title]` _(Admin)_ — Edits metadata for an existing track, automatically recalculates its duration from disk, and marks it `ready`.
+- `/track-delete <track>` _(Admin)_ — Permanently deletes a track from disk (`.mp3`), removes it from `library.json`, cleans its references from all playlists, and removes it from any active playback/queues.
 - `/scan-tracks [register]` _(Admin)_ — Scans `<MEDIA_DIR>/tracks/` against `library.json` to detect unregistered files, orphan entries, or broken playlist references. With `register: true`, renames unregistered `.mp3` files to `trk_<id>.mp3`, extracts their duration automatically, and registers them as `pending_metadata`.
 - `/playlist create <name>` — Creates a personal playlist (`[a-z0-9_-]+`, max 50 chars).
 - `/playlist add <playlist> <track>` — Adds a `ready` track to one of your playlists.
@@ -165,6 +166,8 @@ bot/
 - `/play <track>` — Joins your voice channel and plays or queues a `ready` track.
 - `/play-random [artist] [genre]` — Shuffles and queues all `ready` tracks, optionally filtered by `artist` and/or `genre` (with autocomplete).
 - `/playlist-play <playlist> [user]` — Plays or queues all `ready` tracks from a playlist.
-- `/queue [page]` — Shows the currently playing track (with elapsed time) and paginated upcoming tracks in the server queue.
+- `/queue [page]` — Shows the currently playing track (with elapsed time and paused status) and paginated upcoming tracks in the server queue.
+- `/pause` — Pauses the current track in your voice channel without clearing the queue or disconnecting.
+- `/resume` — Resumes playback of the paused track in your voice channel.
 - `/skip` — Skips the currently playing track in your voice channel.
 - `/stop` — Stops playback, clears the guild queue, and disconnects from the voice channel.

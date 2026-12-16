@@ -22,11 +22,11 @@ flowchart TD
 
     Route -- "Basics: /ping /server /user" --> BasicReply["Read Guild/User context -> interaction.reply()"]
 
-    Route -- "Library: /tracks /track-upload /track-edit /scan-tracks /playlist" --> LibLayer["Validators + libraryStore / trackScanner / playlistService"]
+    Route -- "Library: /tracks /track-upload /track-edit /track-delete /scan-tracks /playlist" --> LibLayer["Validators + libraryStore / trackScanner / playlistService"]
     LibLayer --> DiskIO["Atomic temp-file write to MEDIA_DIR/library.json & MEDIA_DIR/tracks/*.mp3"]
     DiskIO --> LibReply["interaction.reply / editReply"]
 
-    Route -- "Voice: /play /play-random /playlist-play /queue /skip /stop" --> VoiceCheck{"In Guild & Valid Voice Channel?"}
+    Route -- "Voice: /play /play-random /playlist-play /pause /resume /queue /skip /stop" --> VoiceCheck{"In Guild & Valid Voice Channel?"}
     VoiceCheck -- "No" --> EphemeralWarn["Ephemeral warning reply"]
     VoiceCheck -- "Yes (/queue)" --> QueueRead["playerManager.getQueueSnapshot(guildId) -> Ephemeral paginated embed"]
     VoiceCheck -- "Yes (/play, /play-random, or /playlist-play)" --> ResolveTracks["Resolve ready Track(s) from MEDIA_DIR/library.json (shuffled for /play-random)"]
@@ -52,6 +52,8 @@ flowchart TD
     PlayAudio --> TrackEnd["AudioPlayerStatus.Idle or 'error'"]
     TrackEnd --> HandleFinish["handleTrackFinished() -> playNextInQueue()"]
 
+    VoiceCheck -- "Yes (/pause or /resume)" --> PauseResume["playerManager.pause() / resume(): assertSameVoiceChannel -> player.pause(true) / unpause()"]
+
     VoiceCheck -- "Yes (/skip)" --> SkipAction["playerManager.skip(): assertSameVoiceChannel -> player.stop(true)"]
     SkipAction --> TrackEnd
 
@@ -59,6 +61,7 @@ flowchart TD
 
     LibLayer -. "Throws LibraryError" .-> ErrHandler["handleLibraryCommandError() -> Ephemeral error reply"]
     Enqueue -. "Throws LibraryError" .-> ErrHandler
+    PauseResume -. "Throws LibraryError" .-> ErrHandler
     SkipAction -. "Throws LibraryError" .-> ErrHandler
     StopAction -. "Throws LibraryError" .-> ErrHandler
 ```
@@ -136,23 +139,28 @@ This storage layer is managed by `src/lib/libraryStore.ts` (`LibraryData` in `sr
    - Uses autocomplete on `track` (prioritizing `pending_metadata` tracks via `searchTracks()`), `artists`, and `genres` (comma-aware autocomplete via `buildCommaAutocompleteChoices()`).
    - Resolves the target track via `findTrackByIdOrQuery()`, automatically recalculates `durationSec` from the local `.mp3` via `getAudioDurationSec()`, validates updates, and calls `updateTrackMetadata(track.id, { ..., markReady: true })`, transitioning `pending_metadata` tracks to `ready`.
 
-4. **`/tracks`**
+4. **`/track-delete`** *(Admin only)*
+   - Validates admin permission and resolves the target track via `findTrackByIdOrQuery()` (with autocomplete across all tracks, including `pending_metadata`).
+   - Calls `playerManager.removeTrackFromAllQueues(track.id)` to remove any queued occurrences and stop active playback if that track is currently playing (allowing the file stream to close cleanly before unlinking).
+   - Calls `deleteTrackFromLibrary(track.id)` in `src/lib/libraryStore.ts`, which unlinks the `.mp3` file from `MEDIA_DIR/tracks/` (tolerating `ENOENT` and retrying briefly on `EBUSY`/`EPERM`), removes the entry from `library.tracks`, cleans `track.id` from all `library.playlists`, and writes `library.json` atomically.
+
+5. **`/tracks`**
    - Reads `MEDIA_DIR/library.json` and filters by `status`, `artist`, and/or `genre`.
    - Paginates results (`PAGE_SIZE = 10`) into an ephemeral embed showing track status badges (`✅` / `⏳`), artists, genres, duration, and track ID.
 
-5. **`/playlist` (`create` | `add` | `remove` | `view` | `delete`)**
+6. **`/playlist` (`create` | `add` | `remove` | `view` | `delete`)**
    - **`create`:** Normalizes `name` (`normalizePlaylistName`) and creates an empty playlist in `library.json` for `interaction.user.id`.
    - **`add`:** Resolves the track (`findTrackByIdOrQuery`), rejects tracks in `pending_metadata`, and appends `track.id` to the user's playlist via `addTrackToUserPlaylist()`.
-   - **`remove`:** Autocompletes tracks inside the selected playlist and removes `track.id` via `removeTrackFromUserPlaylist()`.
+   - **`remove`:** Autocompletes tracks inside the selected playlist and removes `track.id` via `removeTrackFromUserPlaylist()` (owner-only; leaves `.mp3` files untouched).
    - **`view`:** Lists all playlists for the target `user` (defaults to caller) or displays the tracklist of a specific playlist.
-   - **`delete`:** Deletes the playlist entry from `library.json` via `deleteUserPlaylist()` without deleting any `.mp3` files.
+   - **`delete`:** Deletes the playlist entry from `library.json` via `deleteUserPlaylist()` (owner-only) without deleting any `.mp3` files.
 
 ### C. Voice Playback & Queue Management (`src/commands/voice/` + `src/lib/playerManager.ts`)
 
 ```mermaid
 sequenceDiagram
     actor User
-    participant Cmd as Voice Command (/play, /play-random, /playlist-play, /skip, /stop)
+    participant Cmd as Voice Command (/play, /play-random, /playlist-play, /pause, /resume, /skip, /stop)
     participant Store as libraryStore / playlistService
     participant PM as PlayerManager (per-guild state)
     participant Prov as AudioProvider (LocalAudioProvider)
@@ -186,7 +194,7 @@ sequenceDiagram
 ```
 
 1. **Per-Guild State (`GuildPlaybackState`):**
-   - `PlayerManager` maintains a `Map<string, GuildPlaybackState>` keyed by `guildId`, storing `voiceChannelId`, `connection`, `player` (`NoSubscriberBehavior.Pause`), `current`, `queue`, `startedAtMs`, and `idleTimer`.
+   - `PlayerManager` maintains a `Map<string, GuildPlaybackState>` keyed by `guildId`, storing `voiceChannelId`, `connection`, `player` (`NoSubscriberBehavior.Pause`), `current`, `queue`, `startedAtMs`, `pausedAtMs`, `accumulatedPausedMs`, and `idleTimer`.
 2. **Channel & Connection Guards:**
    - If the bot is already playing or has a non-empty queue in another voice channel of the same server, `enqueueAndPlay()` throws a `LibraryError('INVALID_INPUT', ...)` instead of interrupting playback.
    - `ensureVoiceConnection()` checks `channel.joinable`, joins with `selfDeaf: true`, waits up to 15 seconds for `VoiceConnectionStatus.Ready`, and handles unexpected disconnections (attempting reconnection for 5s before cleaning up).
@@ -196,10 +204,11 @@ sequenceDiagram
    - **Google Drive Playback (Extension Point):** `DriveTrackSource` (`kind: 'drive'`, `fileId`) is already defined in `src/types/library.ts`. Currently, passing a non-local track to `LocalAudioProvider` throws `LibraryError('INVALID_INPUT', 'Track "<id>" does not have a local source...')`. Supporting Google Drive playback only requires implementing a `DriveAudioProvider` (or composite `AudioProvider` router) that returns a `Readable` stream for `track.source.kind === 'drive'` and injecting it into `PlayerManager`.
 4. **Transcoding & Resource Creation:**
    - `playNextInQueue()` sets `process.env.FFMPEG_PATH` from `ffmpeg-static` if not already set (in Docker, `FFMPEG_PATH=/usr/bin/ffmpeg` points to the standalone static binary from `mwader/static-ffmpeg:7.1`), wraps the `Readable` stream with `createAudioResource(stream, { inlineVolume: false })`, and calls `state.player.play(resource)`.
-5. **Queue Inspection, Advancement, `/skip`, `/stop`, and Idle Disconnect:**
-   - **`/queue`:** Calls `playerManager.getQueueSnapshot(guildId)` to read `current`, `elapsedSec`, `voiceChannelId`, and a copy of `queue` without mutating state, returning an ephemeral paginated embed (10 upcoming tracks per page).
-   - **`/skip`:** Verifies a track is playing and the caller is in the same voice channel (`assertSameVoiceChannel`), then calls `state.player.stop(true)`. Stopping the player emits `AudioPlayerStatus.Idle`, triggering `handleTrackFinished()` -> `playNextInQueue()`.
-   - **`/stop`:** Verifies the caller is in the same voice channel (when connected), clears `idleTimer`, empties `state.queue`, resets `current` and `startedAtMs`, stops the player, and destroys the `VoiceConnection`.
+5. **Queue Inspection, Pause/Resume, Advancement, `/skip`, `/stop`, and Idle Disconnect:**
+   - **`/queue`:** Calls `playerManager.getQueueSnapshot(guildId)` to read `current`, `elapsedSec`, `isPaused`, `voiceChannelId`, and a copy of `queue` without mutating state, returning an ephemeral paginated embed (10 upcoming tracks per page).
+   - **`/pause` & `/resume`:** Verify a track is active and the caller is in the same voice channel (`assertSameVoiceChannel`), then call `state.player.pause(true)` or `state.player.unpause()`. Pausing does not emit `AudioPlayerStatus.Idle`, so the queue, voice connection, and idle timer remain intact while `pausedAtMs` and `accumulatedPausedMs` keep `getElapsedSeconds()` frozen during the pause.
+   - **`/skip`:** Verifies a track is playing (or paused) and the caller is in the same voice channel (`assertSameVoiceChannel`), then calls `state.player.stop(true)`. Stopping the player emits `AudioPlayerStatus.Idle`, triggering `handleTrackFinished()` -> `playNextInQueue()`.
+   - **`/stop`:** Verifies the caller is in the same voice channel (when connected), clears `idleTimer`, empties `state.queue`, resets `current`, `startedAtMs`, `pausedAtMs`, and `accumulatedPausedMs`, stops the player, and destroys the `VoiceConnection`.
    - **Auto-Disconnect:** When `playNextInQueue()` finds `state.queue` empty, it starts a 30-second timer (`scheduleIdleDisconnect`). If no new track starts within 30 seconds, `disconnect()` runs automatically.
 
 ---

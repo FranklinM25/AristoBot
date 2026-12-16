@@ -49,6 +49,8 @@ class PlayerManager {
       current: null,
       queue: [],
       startedAtMs: null,
+      pausedAtMs: null,
+      accumulatedPausedMs: 0,
       idleTimer: null,
     };
 
@@ -161,6 +163,9 @@ class PlayerManager {
         state.voiceChannelId = null;
         state.current = null;
         state.queue = [];
+        state.startedAtMs = null;
+        state.pausedAtMs = null;
+        state.accumulatedPausedMs = 0;
       }
     });
 
@@ -197,6 +202,8 @@ class PlayerManager {
     if (!nextItem) {
       state.current = null;
       state.startedAtMs = null;
+      state.pausedAtMs = null;
+      state.accumulatedPausedMs = 0;
       this.scheduleIdleDisconnect(state);
       return;
     }
@@ -214,6 +221,8 @@ class PlayerManager {
 
     state.current = nextItem;
     state.startedAtMs = Date.now();
+    state.pausedAtMs = null;
+    state.accumulatedPausedMs = 0;
     this.clearIdleTimer(state);
     state.player.play(resource);
 
@@ -226,6 +235,8 @@ class PlayerManager {
     const state = this.getOrCreateState(guildId);
     state.current = null;
     state.startedAtMs = null;
+    state.pausedAtMs = null;
+    state.accumulatedPausedMs = 0;
 
     try {
       await this.playNextInQueue(guildId, false);
@@ -273,7 +284,7 @@ class PlayerManager {
     const wasIdle =
       !state.current &&
       state.queue.length === 0 &&
-      state.player.state.status !== AudioPlayerStatus.Playing;
+      state.player.state.status === AudioPlayerStatus.Idle;
 
     for (const track of readyTracks) {
       state.queue.push({
@@ -294,6 +305,108 @@ class PlayerManager {
       startedImmediately: false,
       queuedCount: readyTracks.length,
     };
+  }
+
+  private isPlayerPaused(state: GuildPlaybackState): boolean {
+    return (
+      state.player.state.status === AudioPlayerStatus.Paused ||
+      state.player.state.status === AudioPlayerStatus.AutoPaused
+    );
+  }
+
+  /**
+   * Pauses active playback for the guild without clearing the queue or
+   * disconnecting from the voice channel, freezing elapsed playback time.
+   */
+  pause(
+    guildId: string,
+    requesterVoiceChannelId?: string,
+  ): { item: QueuedTrack; alreadyPaused: boolean } {
+    const state = this.states.get(guildId);
+    if (!state || !state.current) {
+      throw new LibraryError(
+        'NOT_FOUND',
+        'No track is currently playing in this server.',
+      );
+    }
+
+    this.assertSameVoiceChannel(
+      state,
+      requesterVoiceChannelId,
+      'pause playback',
+    );
+
+    if (this.isPlayerPaused(state)) {
+      return { item: state.current, alreadyPaused: true };
+    }
+
+    const paused = state.player.pause(true);
+    if (paused && state.pausedAtMs === null) {
+      state.pausedAtMs = Date.now();
+    }
+
+    return { item: state.current, alreadyPaused: false };
+  }
+
+  /**
+   * Resumes paused playback for the guild and adjusts accumulated pause time.
+   */
+  resume(
+    guildId: string,
+    requesterVoiceChannelId?: string,
+  ): { item: QueuedTrack; alreadyPlaying: boolean } {
+    const state = this.states.get(guildId);
+    if (!state || !state.current) {
+      throw new LibraryError(
+        'NOT_FOUND',
+        'No track is currently playing in this server.',
+      );
+    }
+
+    this.assertSameVoiceChannel(
+      state,
+      requesterVoiceChannelId,
+      'resume playback',
+    );
+
+    if (!this.isPlayerPaused(state)) {
+      return { item: state.current, alreadyPlaying: true };
+    }
+
+    state.player.unpause();
+    if (state.pausedAtMs !== null) {
+      state.accumulatedPausedMs += Math.max(0, Date.now() - state.pausedAtMs);
+      state.pausedAtMs = null;
+    }
+
+    return { item: state.current, alreadyPlaying: false };
+  }
+
+  /**
+   * Removes all queued occurrences of `trackId` across all guilds and stops
+   * any active stream playing that track so its file handle can be released.
+   */
+  removeTrackFromAllQueues(trackId: string): {
+    removedQueuedCount: number;
+    stoppedCurrentCount: number;
+  } {
+    let removedQueuedCount = 0;
+    let stoppedCurrentCount = 0;
+
+    for (const state of this.states.values()) {
+      const beforeLength = state.queue.length;
+      if (beforeLength > 0) {
+        state.queue = state.queue.filter((item) => item.track.id !== trackId);
+        removedQueuedCount += beforeLength - state.queue.length;
+      }
+
+      if (state.current?.track.id === trackId) {
+        state.player.stop(true);
+        stoppedCurrentCount += 1;
+      }
+    }
+
+    return { removedQueuedCount, stoppedCurrentCount };
   }
 
   skip(guildId: string, requesterVoiceChannelId?: string): QueuedTrack {
@@ -333,6 +446,8 @@ class PlayerManager {
     state.queue = [];
     state.current = null;
     state.startedAtMs = null;
+    state.pausedAtMs = null;
+    state.accumulatedPausedMs = 0;
 
     state.player.stop(true);
 
@@ -361,7 +476,10 @@ class PlayerManager {
     if (!state || !state.current || state.startedAtMs === null) {
       return 0;
     }
-    return Math.max(0, Math.floor((Date.now() - state.startedAtMs) / 1000));
+    const effectiveNow = state.pausedAtMs ?? Date.now();
+    const activeMs =
+      effectiveNow - state.startedAtMs - state.accumulatedPausedMs;
+    return Math.max(0, Math.floor(activeMs / 1000));
   }
 
   getQueueSnapshot(guildId: string): QueueSnapshot {
@@ -372,6 +490,7 @@ class PlayerManager {
         current: null,
         queue: [],
         elapsedSec: 0,
+        isPaused: false,
       };
     }
 
@@ -382,6 +501,7 @@ class PlayerManager {
       current: state.current,
       queue: [...state.queue],
       elapsedSec: this.getElapsedSeconds(guildId),
+      isPaused: Boolean(state.current) && this.isPlayerPaused(state),
     };
   }
 }
