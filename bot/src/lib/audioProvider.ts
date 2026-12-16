@@ -15,10 +15,11 @@ import { LibraryError } from './libraryErrors';
 import { resolveLocalTrackPath } from './libraryStore';
 
 /**
- * Spawns FFmpeg to decode a local audio file starting at `seekSec` into
- * 48 kHz stereo `s16le` PCM frames for direct `StreamType.Raw` playback.
+ * Spawns FFmpeg to decode a local audio file starting at `seekSec` and encode it
+ * directly as a 48 kHz stereo Ogg/Opus stream (`StreamType.OggOpus`), avoiding
+ * the need for a native/WASM Opus encoder package in Node.js.
  */
-function createSeekedPcmStream(filePath: string, seekSec: number): Readable {
+function createSeekedOpusStream(filePath: string, seekSec: number): Readable {
   const resolvedFfmpegPath =
     process.env.FFMPEG_PATH?.trim() || ffmpegPath || 'ffmpeg';
 
@@ -32,12 +33,16 @@ function createSeekedPcmStream(filePath: string, seekSec: number): Readable {
       '-hide_banner',
       '-loglevel',
       'error',
+      '-analyzeduration',
+      '0',
       '-i',
       filePath,
       '-ss',
       String(seekSec),
+      '-acodec',
+      'libopus',
       '-f',
-      's16le',
+      'opus',
       '-ar',
       '48000',
       '-ac',
@@ -115,8 +120,8 @@ export class LocalAudioProvider implements AudioProvider {
     const seekSec = Math.max(0, Math.floor(options?.seekSec ?? 0));
     if (seekSec > 0) {
       return {
-        stream: createSeekedPcmStream(fullPath, seekSec),
-        inputType: StreamType.Raw,
+        stream: createSeekedOpusStream(fullPath, seekSec),
+        inputType: StreamType.OggOpus,
       };
     }
 
